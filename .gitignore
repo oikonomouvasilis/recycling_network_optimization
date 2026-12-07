@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Solver / run outputs (runs are written outside the repo)
+runs/
+*.log
+
+# Local, non-public working notes (kept on disk, never committed)
+CLAUDE.md
+README_ΦΑΚΕΛΟΥ_old.md
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,11 @@
+{
+  "title": "recycling_network_optimization: capacitated location of recycling sorting centres (MILP, HiGHS)",
+  "upload_type": "software",
+  "description": "Open-source, country-agnostic tool for the capacitated, single-assignment location of recycling sorting centres with discrete facility sizes and a fixed number of facilities p, formulated as a mixed-integer linear program and solved with HiGHS. Greece is the first worked case. Code: MIT. Case data: CC BY 4.0; road distances: ODbL (© OpenStreetMap contributors).",
+  "creators": [
+    {"name": "Oikonomou, Vasileios"}
+  ],
+  "license": "MIT",
+  "access_right": "open",
+  "keywords": ["facility location", "recycling network design", "mixed-integer linear programming", "HiGHS", "reverse logistics"]
+}
