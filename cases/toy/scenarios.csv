@@ -1,0 +1,4 @@
+scenario_id,parameter,value,description
+T1,diesel_eur_l,2.0,diesel +33%
+T2,demand_multiplier,1.5,demand +50%
+T3,multiplier:road.toll_eur_oneway,2,tolls x2

@@ -1,0 +1,5 @@
+size_id,component,capex_eur,life_years,price_year
+SMALL,equipment,1500000,15,2020
+SMALL,works,200000,30,2020
+LARGE,equipment,2400000,15,2020
+LARGE,works,300000,30,2020

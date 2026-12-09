@@ -1,0 +1,19 @@
+case: toy
+base_price_year: 2025
+currency: EUR
+p: [1, 2]
+utilization: 1
+payload_t: 10
+payload_max_t: 11
+fuel_empty_l_100km: 20
+fuel_full_l_100km: 30
+diesel_eur_l: 1.5
+co2_kg_per_l: 2.64
+co2_eur_t: 80
+discount_rate: 0.05
+rent_eur_m2_month: 4
+budget_eur: null
+price_index_file: price_index.csv
+solver: HiGHS
+notes:
+  case: Synthetic case for tests; not real data.

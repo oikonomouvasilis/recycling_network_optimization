@@ -1,0 +1,13 @@
+size_id,component,capex_eur,life_years,price_year
+Z25,processing_equipment,3464765,20,2012
+Z25,mobile_equipment,701085,20,2012
+Z25,project_costs,223072,20,2012
+Z50,processing_equipment,7289961,20,2012
+Z50,mobile_equipment,761523,20,2012
+Z50,project_costs,399992,20,2012
+Z75,processing_equipment,7677865,20,2012
+Z75,mobile_equipment,761523,20,2012
+Z75,project_costs,414277,20,2012
+Z100,processing_equipment,13863454,20,2012
+Z100,mobile_equipment,1172504,20,2012
+Z100,project_costs,676909,20,2012

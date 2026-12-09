@@ -1,0 +1,18 @@
+scenario_id,parameter,value,v31_ref,description
+SC01,diesel_eur_l,1,V31-1,diesel −20%
+SC02,diesel_eur_l,1.75,V31-1,diesel +40%
+SC03,co2_eur_t,36.75,V31-2,CO2 −50%
+SC04,co2_eur_t,110.25,V31-2,CO2 +50%
+SC05,demand_multiplier,0.9,V31-3,ζήτηση −10%
+SC06,demand_multiplier,1.2,V31-3,ζήτηση +20%
+SC07,payload_t,4.5,V31-5,"φορτίο 4,5 t (180 kg/m3)"
+SC08,payload_max_t,5,V31-5,"Q^max 5,0 t"
+SC09,payload_max_t,6.1,V31-5,"Q^max 6,1 t"
+SC10,sea_fare_multiplier,0.8791,V31-6,"μήκος φορτηγού 8,0 m (8/9,1)"
+SC11,sea_fare_multiplier,1.3187,V31-6,"μήκος φορτηγού 12 m (12/9,1)"
+SC12,capex_life_years:processing_equipment,10,V31-7,διάρκειες Cimpan: επεξεργασία 10 έτη
+SC12,capex_life_years:mobile_equipment,5,V31-7,διάρκειες Cimpan: κινητός 5 έτη (κόστη έργου μένουν 20)
+SC13,discount_rate,0.02,V31-8,επιτόκιο 2%
+SC14,discount_rate,0.06,V31-8,επιτόκιο 6%
+SC15,utilization,0.85,V31-9,χωρητικότητα 85%
+SC16,sea_fare_multiplier,0.8304,V31-10,"ναύλος ΦΕΚ 2018 χωρίς αναγωγή HICP (83,04/100)"
