@@ -206,7 +206,8 @@ def load_case_xlsx(path: str | Path) -> Case:
     """Read a case from one workbook: one sheet per table, plus a ``config``
     sheet with two columns (key, value). Sheet names are the table names."""
     path = Path(path)
-    sheets = pd.ExcelFile(path).sheet_names
+    with pd.ExcelFile(path) as xf:
+        sheets = xf.sheet_names
     if "config" not in sheets:
         raise CaseError(f"{path}: sheet 'config' not found")
     raw = pd.read_excel(path, sheet_name="config", header=None, dtype=object)

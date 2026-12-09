@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import tempfile
 from pathlib import Path
@@ -11,16 +12,16 @@ from typing import Any
 import pandas as pd
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..examples import list_examples
-from ..io import COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate
+from ..io import COLUMNS, OPTIONAL_COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate
 from ..prep import prepare
 from ..scenarios import ScenarioError
-from .workspace import Workspace, WorkspaceError, records
+from .workspace import Workspace, WorkspaceError, fill_ids, records
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]   # Vite dev server
@@ -110,19 +111,79 @@ def create_app(workspace: str | Path) -> FastAPI:
             ws.save_table(name, table, None)
         else:
             cols = body.columns or (list(body.rows[0]) if body.rows else COLUMNS.get(table, []))
-            ws.save_table(name, table, pd.DataFrame(body.rows, columns=cols))
+            ws.save_table(name, table, fill_ids(table, pd.DataFrame(body.rows, columns=cols)))
         ws.load(name)   # numeric columns must parse
         return {"table": table, "rows": records(getattr(ws.load(name), table))}
 
+    @app.post("/api/files/preview")
+    async def preview_file(file: UploadFile = File(...), sheet: str | None = Form(None)):
+        """Columns, sheets and first rows of an uploaded table, for the column-mapping step."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = await _upload_to_temp(file, Path(tmp))
+            sheets = None
+            if path.suffix in (".xlsx", ".xlsm"):
+                with pd.ExcelFile(path) as xf:          # closed before the folder is removed (Windows)
+                    sheets = xf.sheet_names
+            df = read_table(path, sheet=sheet)
+        return {"sheets": sheets, "columns": list(df.columns), "decimal": df.attrs.get("decimal", "."),
+                "n_rows": len(df), "rows": df.head(20).to_dict(orient="records")}
+
+    def _mapped(table: str, df: pd.DataFrame, mapping: str | None) -> pd.DataFrame:
+        """Rename the user's columns to the schema (mapping: JSON {schema column: user column})."""
+        if mapping:
+            m = json.loads(mapping)
+            unknown = [v for v in m.values() if v and v not in df.columns]
+            if unknown:
+                raise WorkspaceError(f"columns not in the file: {unknown}", 422)
+            dec = df.attrs.get("decimal", ".")
+            df = pd.DataFrame({k: df[v] for k, v in m.items() if v})
+            df.attrs["decimal"] = dec
+        df = fill_ids(table, df)
+        for col in COLUMNS[table]:
+            if col not in df.columns:
+                df[col] = ""
+        keep = COLUMNS[table] + [c for c in OPTIONAL_COLUMNS.get(table, []) if c in df.columns]
+        dec = df.attrs.get("decimal", ".")
+        df = df[keep]
+        df.attrs["decimal"] = dec
+        return _typed(table, df)
+
     @app.post("/api/cases/{name}/import/{table}")
-    async def import_table(name: str, table: str, file: UploadFile = File(...), sheet: str | None = Form(None)):
+    async def import_table(name: str, table: str, file: UploadFile = File(...), sheet: str | None = Form(None),
+                           mapping: str | None = Form(None)):
         if table not in COLUMNS:
             raise WorkspaceError(f"unknown table '{table}'", 404)
         with tempfile.TemporaryDirectory() as tmp:
             path = await _upload_to_temp(file, Path(tmp))
-            df = _typed(table, read_table(path, sheet=sheet))
+            df = _mapped(table, read_table(path, sheet=sheet), mapping)
         ws.save_table(name, table, df)
         return {"table": table, "rows": records(getattr(ws.load(name), table))}
+
+    @app.post("/api/cases/{name}/scenario-files/{table}")
+    async def scenario_file(name: str, table: str, file: UploadFile = File(...), sheet: str | None = Form(None),
+                            mapping: str | None = Form(None)):
+        """Store an alternative table in scenarios/ for a ``file:<table>`` scenario."""
+        if table not in COLUMNS:
+            raise WorkspaceError(f"unknown table '{table}'", 404)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = await _upload_to_temp(file, Path(tmp))
+            df = _mapped(table, read_table(path, sheet=sheet), mapping)
+        return {"file": ws.save_scenario_file(name, f"{table}_{Path(file.filename or 'alt').stem}", df)}
+
+    @app.get("/api/cases/{name}/tables/{table}/export.{ext}")
+    def export_table(name: str, table: str, ext: str):
+        df = getattr(ws.load(name), table, None) if table in COLUMNS else None
+        if df is None or ext not in ("csv", "xlsx"):
+            raise WorkspaceError(f"nothing to export for {table}.{ext}", 404)
+        buf = io.BytesIO()
+        if ext == "csv":
+            buf.write(df.to_csv(index=False, lineterminator="\n").encode("utf-8"))
+            media = "text/csv"
+        else:
+            df.to_excel(buf, index=False, sheet_name=table)
+            media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return Response(buf.getvalue(), media_type=media,
+                        headers={"Content-Disposition": f'attachment; filename="{name}_{table}.{ext}"'})
 
     @app.post("/api/cases/{name}/import-matrix/road")
     async def import_road_matrix(name: str, distance: UploadFile = File(...), toll: UploadFile = File(...),

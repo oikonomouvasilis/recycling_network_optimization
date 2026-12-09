@@ -198,3 +198,70 @@ def test_budget_via_api(client):
     rows = {r["p"]: r for r in run["rows"]}
     assert rows[2]["status"] == "infeasible" and rows[2]["cause"].startswith("budget (9)")
     assert rows[3]["status"] == "optimal" and rows[3]["investment_eur"] <= 35_000_000
+
+
+# ---------------------------------------------------------------- 5.8 additions
+def test_bad_table_is_not_written(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    nodes = client.get("/api/cases/t").json()["tables"]["nodes"]
+    nodes[0]["demand_t"] = "abc"
+    assert client.put("/api/cases/t/tables/nodes", json={"rows": nodes}).status_code == 422
+    assert client.get("/api/cases/t").json()["tables"]["nodes"][0]["demand_t"] == 3000
+
+
+def test_ids_filled_automatically(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    nodes = client.get("/api/cases/t").json()["tables"]["nodes"]
+    nodes.append({"node_id": "", "name": "New", "region": "", "lat": 40.0, "lon": 21.0, "demand_t": 100})
+    nodes.append({"node_id": None, "name": "New2", "region": "", "lat": 40.1, "lon": 21.1, "demand_t": 100})
+    rows = client.put("/api/cases/t/tables/nodes", json={"rows": nodes}).json()["rows"]
+    assert [r["node_id"] for r in rows[-2:]] == ["N01", "N02"]
+
+
+def test_preview_and_mapped_import(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    text = "Municipality;Latitude;Longitude;Tonnes\nAlpha;40,1;20,5;1200,5\nBeta;40,2;20,6;800\n"
+    pv = client.post("/api/files/preview", files={"file": ("m.csv", text.encode())}).json()
+    assert pv["columns"] == ["Municipality", "Latitude", "Longitude", "Tonnes"] and pv["decimal"] == ","
+    mapping = {"name": "Municipality", "lat": "Latitude", "lon": "Longitude", "demand_t": "Tonnes"}
+    r = client.post("/api/cases/t/import/nodes", files={"file": ("m.csv", text.encode())},
+                    data={"mapping": json.dumps(mapping)})
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    assert [x["node_id"] for x in rows] == ["N01", "N02"] and rows[0]["demand_t"] == 1200.5
+    assert rows[0]["region"] == ""
+    bad = {"name": "Nope"}
+    assert client.post("/api/cases/t/import/nodes", files={"file": ("m.csv", text.encode())},
+                       data={"mapping": json.dumps(bad)}).status_code == 422
+
+
+def test_preview_xlsx_sheets(client, toy):
+    xb = io.BytesIO()
+    with pd.ExcelWriter(xb) as w:
+        toy.nodes.to_excel(w, index=False, sheet_name="first")
+        toy.sites.to_excel(w, index=False, sheet_name="second")
+    pv = client.post("/api/files/preview", files={"file": ("b.xlsx", xb.getvalue())}, data={"sheet": "second"}).json()
+    assert pv["sheets"] == ["first", "second"] and "site_id" in pv["columns"] and pv["n_rows"] == 3
+
+
+def test_export_table(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    r = client.get("/api/cases/t/tables/nodes/export.csv")
+    assert r.status_code == 200 and r.text.startswith("node_id,name")
+    r = client.get("/api/cases/t/tables/sites/export.xlsx")
+    assert r.status_code == 200 and len(pd.read_excel(io.BytesIO(r.content))) == 3
+    assert client.get("/api/cases/t/tables/nodes/export.pdf").status_code == 404
+
+
+def test_scenario_file_upload_and_run(client, toy):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    alt = toy.road.assign(distance_km=toy.road.distance_km * 1.5).to_csv(index=False)
+    f = client.post("/api/cases/t/scenario-files/road", files={"file": ("long.csv", alt.encode())}).json()["file"]
+    assert f == "road_long.csv"
+    sc = client.get("/api/cases/t").json()["tables"]["scenarios"]
+    sc.append({"scenario_id": "ALT", "parameter": "file:road", "value": f, "description": "longer roads"})
+    assert client.put("/api/cases/t/tables/scenarios", json={"rows": sc}).status_code == 200
+    rid = client.post("/api/runs", json={"case": "t", "scenarios": ["BASE", "ALT"], "p": [2]}).json()["id"]
+    run = wait(client, rid)
+    rows = {r["scenario"]: r for r in run["rows"]}
+    assert rows["ALT"]["total_eur"] > rows["BASE"]["total_eur"]
