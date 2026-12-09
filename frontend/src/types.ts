@@ -32,6 +32,23 @@ export interface FilePreview {
   rows: Row[];
 }
 
+export interface SizePreview {
+  ok: boolean;
+  problems: string[];
+  sizes: { size_id: string; capacity_t: number; investment_eur: number; annual_capex_eur: number; opex_eur: number;
+           area_m2: number; rent_eur: number; Cf_eur: number; eur_per_t: number }[];
+  base_price_year?: number;
+  rent_eur_m2_month?: number | null;
+}
+
+export interface LineFeature {
+  type: "Feature";
+  properties: Record<string, string | number | boolean | null>;
+  geometry: { type: "LineString"; coordinates: number[][] };
+}
+
+export interface Lines { type: "FeatureCollection"; features: LineFeature[] }
+
 export const COLUMNS: Record<TableName, string[]> = {
   nodes: ["node_id", "name", "region", "lat", "lon", "demand_t"],
   sites: ["site_id", "name", "lat", "lon", "rent_eur_m2_month", "active"],

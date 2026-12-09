@@ -1,7 +1,8 @@
 import { ActionIcon, Button, Group, NumberInput, SegmentedControl, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useMemo, useState } from "react";
 import { useCase } from "../state";
-import type { Row } from "../types";
+import type { Row, TableName } from "../types";
+import { ImportDialog } from "./ImportDialog";
 
 /** Scenarios that consist only of rows whose parameter is in `params` (single-parameter variations). */
 function ownScenarios(all: Row[], params: string[]): { own: Row[]; combined: string[] } {
@@ -96,13 +97,14 @@ export function ScalarSensitivity({ param, base, scale = 1 }: ScalarProps) {
 interface TableProps {
   label: string;
   params: string[];             // accepted parameter names (first is written), e.g. multiplier and its alias
-  fileTable: string;            // table for file:<table>
+  fileTable: TableName;         // table for file:<table>
   extra?: (factor: number) => { parameter: string; value: number }[];   // additional rows in the same scenario
-  onUploadAlternative: () => void;
+  factors?: boolean;            // false: alternative files only
+  files?: boolean;              // false: factors only (e.g. a second control on the same table)
 }
 
 /** Sensitivity of a table (section E): factors on a whole column, or alternative files. */
-export function TableSensitivity({ label, params, fileTable, extra, onUploadAlternative }: TableProps) {
+export function TableSensitivity({ label, params, fileTable, extra, factors = true, files = true }: TableProps) {
   const { data, replaceScenarios } = useCase();
   const all = data?.tables.scenarios ?? [];
   const fileParam = `file:${fileTable}`;
@@ -111,8 +113,12 @@ export function TableSensitivity({ label, params, fileTable, extra, onUploadAlte
     const ids = new Set(all.filter((r) => params.includes(String(r.parameter))).map((r) => String(r.scenario_id)));
     return all.filter((r) => ids.has(String(r.scenario_id)) && params.includes(String(r.parameter)));
   }, [all, params]);
-  const fileRows = all.filter((r) => r.parameter === fileParam);
+  const fileRows = files ? all.filter((r) => r.parameter === fileParam) : [];
   const [on, setOn] = useState(factorRows.length + fileRows.length > 0);
+  const [uploading, setUploading] = useState(false);
+  const fileAdded = (file: string) =>
+    replaceScenarios(() => false, [{ scenario_id: newId(all, `file_${fileTable}`), parameter: fileParam, value: file,
+                                     description: `alternative ${fileTable} (${file})` }]);
 
   const writeFactors = (next: Variation[]) => {
     const ids = new Set(factorRows.map((r) => String(r.scenario_id)));
@@ -134,11 +140,12 @@ export function TableSensitivity({ label, params, fileTable, extra, onUploadAlte
                 setOn(e.currentTarget.checked);
                 if (!e.currentTarget.checked) {
                   writeFactors([]);
-                  replaceScenarios((r) => r.parameter === fileParam, []);
+                  if (files) replaceScenarios((r) => r.parameter === fileParam, []);
                 }
               }} />
       {(on || items.length + fileRows.length > 0) && (
         <Stack gap={4} pl="md">
+          {factors && <>
           <Text size="xs" fw={500}>Factor on the whole column</Text>
           {items.map((v, k) => (
             <Group key={v.id} gap="xs" wrap="nowrap">
@@ -155,6 +162,8 @@ export function TableSensitivity({ label, params, fileTable, extra, onUploadAlte
                   onClick={() => writeFactors([...items, { id: newId(all, params[0].replace(/[:.]/g, "_")), value: 1.1, description: "" }])}>
             Add factor
           </Button>
+          </>}
+          {files && <>
           <Text size="xs" fw={500} mt={4}>Alternative files</Text>
           {fileRows.map((r) => (
             <Group key={String(r.scenario_id)} gap="xs">
@@ -164,9 +173,11 @@ export function TableSensitivity({ label, params, fileTable, extra, onUploadAlte
                           onClick={() => replaceScenarios((x) => x.scenario_id === r.scenario_id, [])}>×</ActionIcon>
             </Group>
           ))}
-          <Button size="compact-xs" variant="light" w="fit-content" onClick={onUploadAlternative}>Upload alternative file</Button>
+          <Button size="compact-xs" variant="light" w="fit-content" onClick={() => setUploading(true)}>Upload alternative file</Button>
+          </>}
         </Stack>
       )}
+      <ImportDialog table={fileTable} opened={uploading} onClose={() => setUploading(false)} asScenario onScenarioFile={fileAdded} />
     </Stack>
   );
 }

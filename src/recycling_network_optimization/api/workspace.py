@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -275,7 +277,14 @@ class RunManager:
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         meta = run.meta(summary or old.get("summary"))
         meta["created"] = old.get("created") or dt.datetime.now().isoformat(timespec="seconds")
-        path.write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        tmp = path.with_suffix(".json.tmp")      # write then replace: readers never see a half-written file
+        tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:              # Windows: a reader has the file open
+                time.sleep(0.01 * (attempt + 1))
 
     def get(self, run_id: str) -> Run:
         check_name(run_id, "run id")

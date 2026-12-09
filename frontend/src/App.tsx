@@ -3,6 +3,10 @@ import { Alert, AppShell, Badge, Button, Center, Drawer, Group, Modal, NavLink, 
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { LocationsPage } from "./pages/Locations";
+import { PriceIndexPage } from "./pages/PriceIndex";
+import { RoadPage } from "./pages/Road";
+import { SeaPage } from "./pages/Sea";
+import { SizesPage } from "./pages/Sizes";
 import { SettingsPage } from "./pages/Settings";
 import { useCase } from "./state";
 
@@ -18,7 +22,7 @@ const SCREENS = [
   { id: "results", label: "9 · Results" },
 ] as const;
 type Screen = (typeof SCREENS)[number]["id"];
-const READY = new Set<Screen>(["settings", "nodes", "sites"]);
+const READY = new Set<Screen>(["settings", "nodes", "sites", "sizes", "road", "sea", "index"]);
 
 function CaseBar({ onValidation }: { onValidation: () => void }) {
   const st = useCase();
@@ -104,7 +108,7 @@ export function App() {
         {SCREENS.map((s) => (
           <NavLink key={s.id} label={s.label} active={screen === s.id} disabled={!st.data}
                    description={READY.has(s.id) ? undefined : "coming next"}
-                   onClick={() => setScreen(s.id)} />
+                   onClick={() => { setScreen(s.id); window.scrollTo(0, 0); }} />
         ))}
       </AppShell.Navbar>
       <AppShell.Main>
@@ -119,6 +123,10 @@ export function App() {
         ) : screen === "settings" ? <SettingsPage />
           : screen === "nodes" ? <LocationsPage key="nodes" layer="nodes" />
           : screen === "sites" ? <LocationsPage key="sites" layer="sites" />
+          : screen === "sizes" ? <SizesPage />
+          : screen === "road" ? <RoadPage />
+          : screen === "sea" ? <SeaPage />
+          : screen === "index" ? <PriceIndexPage />
           : <Center h="50vh"><Text c="dimmed">This screen comes in the next development session.</Text></Center>}
       </AppShell.Main>
       <ValidationDrawer opened={checks} onClose={() => setChecks(false)} />

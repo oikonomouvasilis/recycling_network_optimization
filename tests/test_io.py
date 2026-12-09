@@ -134,3 +134,23 @@ def test_road_matrix_needs_tolls(toy):
     dist = toy.road.pivot(index="node_id", columns="site_id", values="distance_km")
     with pytest.raises(CaseError):
         road_from_matrices(dist, None, 2025)
+
+
+def test_straight_line_checks(toy):
+    from recycling_network_optimization.io import straight_km
+    d = straight_km(toy)
+    assert len(d) == len(toy.road) and (d > 0).all()
+    rep = validate(toy)
+    assert rep.by_id("road.straight_min").ok and rep.by_id("road.straight_max").ok
+    pair = toy.road.index[0]
+    toy.road.loc[pair, "distance_km"] = 0.5 * d.iloc[0]          # shorter than the straight line
+    assert not validate(toy).by_id("road.straight_min").ok
+    toy.road.loc[pair, "distance_km"] = 4 * d.iloc[0]            # longer than 3 x straight line
+    rep = validate(toy)
+    assert rep.by_id("road.straight_min").ok and not rep.by_id("road.straight_max").ok
+    assert rep.by_id("road.straight_max").level == "warning" and rep.ok
+
+
+def test_straight_line_ignores_ship_pairs(greece):
+    rep = validate(greece)
+    assert rep.by_id("road.straight_min").ok          # Crete pairs are shorter by road, but use a ship

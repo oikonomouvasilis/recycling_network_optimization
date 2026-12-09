@@ -65,11 +65,40 @@ class Prepared:
         """Fixed cost per size with one rent value (default: the config rent)."""
         cfg = self.case.config
         rho = float(cfg["rent_eur_m2_month"] if rent_eur_m2_month is None else rent_eur_m2_month)
-        t = self.sizes.copy()
-        t["rent_eur"] = 12.0 * t["area_m2"] * rho
-        t["Cf_eur"] = t["annual_capex_eur"] + t["opex_eur"] + t["rent_eur"]
-        t["eur_per_t"] = t["Cf_eur"] / t["capacity_t"]
-        return t
+        return size_table(self.sizes, rho)
+
+
+def size_costs(case: Case) -> pd.DataFrame:
+    """Investment and annual cost terms per size (P1 without rent), in base-year prices.
+
+    Needs only config (discount_rate, base_price_year), sizes, capex and the price index.
+    """
+    idx = case.index()
+    r = float(case.config["discount_rate"])
+    capex = case.capex.copy()
+    capex["capex_base"] = idx.to_base(capex["capex_eur"], capex["price_year"])
+    capex["crf"] = [crf(r, n) for n in capex["life_years"]]
+    capex["annual"] = capex["capex_base"] * capex["crf"]
+    grouped = capex.groupby("size_id", sort=False)
+    sizes = case.sizes.set_index("size_id")
+    out = pd.DataFrame({
+        "capacity_t": sizes["capacity_t"].astype(float),
+        "investment_eur": grouped["capex_base"].sum().reindex(sizes.index),
+        "annual_capex_eur": grouped["annual"].sum().reindex(sizes.index),
+        "opex_eur": idx.to_base(sizes["opex_eur_year"], sizes["price_year"]),
+        "area_m2": sizes["area_m2"].astype(float),
+    })
+    out.index.name = "size_id"
+    return out
+
+
+def size_table(sizes: pd.DataFrame, rent_eur_m2_month: float) -> pd.DataFrame:
+    """Fixed cost C^f_s and cost per tonne per size for one rent value."""
+    t = sizes.copy()
+    t["rent_eur"] = 12.0 * t["area_m2"] * float(rent_eur_m2_month)
+    t["Cf_eur"] = t["annual_capex_eur"] + t["opex_eur"] + t["rent_eur"]
+    t["eur_per_t"] = t["Cf_eur"] / t["capacity_t"]
+    return t
 
 
 def prepare(case: Case) -> Prepared:
@@ -78,20 +107,7 @@ def prepare(case: Case) -> Prepared:
     r = float(cfg["discount_rate"])
 
     # Sizes and fixed cost (P1) --------------------------------------------------
-    capex = case.capex.copy()
-    capex["capex_base"] = idx.to_base(capex["capex_eur"], capex["price_year"])
-    capex["crf"] = [crf(r, n) for n in capex["life_years"]]
-    capex["annual"] = capex["capex_base"] * capex["crf"]
-    grouped = capex.groupby("size_id", sort=False)
-    sizes = case.sizes.set_index("size_id")
-    out_sizes = pd.DataFrame({
-        "capacity_t": sizes["capacity_t"].astype(float),
-        "investment_eur": grouped["capex_base"].sum().reindex(sizes.index),
-        "annual_capex_eur": grouped["annual"].sum().reindex(sizes.index),
-        "opex_eur": idx.to_base(sizes["opex_eur_year"], sizes["price_year"]),
-        "area_m2": sizes["area_m2"].astype(float),
-    })
-    out_sizes.index.name = "size_id"
+    out_sizes = size_costs(case)
 
     sites = case.active_sites().set_index("site_id")
     rho = sites["rent_eur_m2_month"].astype(float)
