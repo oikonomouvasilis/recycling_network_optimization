@@ -23,6 +23,9 @@ dependencies = [
     "pandas>=2.1",
     "pyyaml>=6",
     "openpyxl>=3.1",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
 ]
 
 [project.scripts]
@@ -30,13 +33,17 @@ rno = "recycling_network_optimization.cli:main"
 recycling_network_optimization = "recycling_network_optimization.cli:main"
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=8", "httpx>=0.27"]
 
 [project.urls]
 Repository = "https://github.com/oikonomouvasilis/recycling_network_optimization"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/recycling_network_optimization"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"cases/greece" = "recycling_network_optimization/examples/greece"
+"cases/toy" = "recycling_network_optimization/examples/toy"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

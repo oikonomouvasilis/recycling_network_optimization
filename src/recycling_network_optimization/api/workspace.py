@@ -1,0 +1,244 @@
+"""Workspace: the folder that holds the user's cases and runs.
+
+<workspace>/cases/<name>/   one case in canonical form
+<workspace>/runs/<run_id>/  one batch: run.json, scenario x p folders, summary
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import shutil
+import threading
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pandas as pd
+import yaml
+
+from ..examples import example_path
+from ..io import COLUMNS, CONFIG_OPTIONAL_DEFAULTS, CONFIG_REQUIRED, OPTIONAL_TABLES, REQUIRED_TABLES, Case, load_case
+from ..model import SolverOptions
+from ..runner import resolve_scenarios, run_batch
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+RUN_FILES = {"solution.json", "open_sites.csv", "assignment.csv", "costs.csv", "solver.log", "run_meta.json"}
+
+
+class WorkspaceError(ValueError):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def check_name(name: str, what: str = "name") -> str:
+    if not NAME.match(name or ""):
+        raise WorkspaceError(f"invalid {what} '{name}': use letters, digits, '-' and '_' (max 64)", 400)
+    return name
+
+
+def records(df: pd.DataFrame | None) -> list[dict] | None:
+    if df is None:
+        return None
+    return df.astype(object).where(df.notna(), None).to_dict(orient="records")
+
+
+class Workspace:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).expanduser().resolve()
+        self.cases_dir = self.root / "cases"
+        self.runs_dir = self.root / "runs"
+        self.cases_dir.mkdir(parents=True, exist_ok=True)
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        self.runs = RunManager(self)
+
+    # ------------------------------------------------------------------ cases
+    def case_dir(self, name: str, must_exist: bool = True) -> Path:
+        d = self.cases_dir / check_name(name, "case name")
+        if must_exist and not (d / "config.yaml").exists():
+            raise WorkspaceError(f"case '{name}' not found", 404)
+        return d
+
+    def list_cases(self) -> list[dict]:
+        out = []
+        for d in sorted(self.cases_dir.iterdir()):
+            if (d / "config.yaml").exists() and NAME.match(d.name):
+                out.append({"name": d.name, "modified": dt.datetime.fromtimestamp(
+                    max(p.stat().st_mtime for p in d.iterdir())).isoformat(timespec="seconds")})
+        return out
+
+    def create_case(self, name: str, example: str | None = None) -> Path:
+        d = self.case_dir(name, must_exist=False)
+        if d.exists():
+            raise WorkspaceError(f"case '{name}' already exists", 409)
+        if example:
+            try:
+                src = example_path(example)
+            except KeyError as exc:
+                raise WorkspaceError(str(exc), 404) from None
+            shutil.copytree(src, d)
+            return d
+        d.mkdir(parents=True)
+        cfg = {k: None for k in CONFIG_REQUIRED}
+        cfg.update({k: v for k, v in CONFIG_OPTIONAL_DEFAULTS.items() if k not in ("notes",)})
+        cfg["case"] = name
+        self._write_config(d, cfg)
+        for t in REQUIRED_TABLES:
+            pd.DataFrame(columns=COLUMNS[t]).to_csv(d / f"{t}.csv", index=False, lineterminator="\n")
+        return d
+
+    def load(self, name: str) -> Case:
+        return load_case(self.case_dir(name))
+
+    def case_json(self, name: str) -> dict:
+        case = self.load(name)
+        return {
+            "name": name, "config": case.config,
+            "tables": {t: records(getattr(case, t)) for t in REQUIRED_TABLES + OPTIONAL_TABLES},
+            "routes": case.routes,
+        }
+
+    @staticmethod
+    def _write_config(folder: Path, cfg: dict) -> None:
+        with open(folder / "config.yaml", "w", encoding="utf-8") as f:
+            yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
+
+    def save_config(self, name: str, cfg: dict) -> None:
+        self._write_config(self.case_dir(name), cfg)
+
+    def table_file(self, name: str, table: str) -> Path:
+        if table not in COLUMNS:
+            raise WorkspaceError(f"unknown table '{table}'", 404)
+        d = self.case_dir(name)
+        if table == "price_index":
+            cfg = yaml.safe_load((d / "config.yaml").read_text(encoding="utf-8")) or {}
+            return d / (cfg.get("price_index_file") or "price_index.csv")
+        return d / f"{table}.csv"
+
+    def save_table(self, name: str, table: str, df: pd.DataFrame | None) -> None:
+        """Write a table in canonical form; ``None`` removes an optional table."""
+        path = self.table_file(name, table)
+        if df is None:
+            if table in REQUIRED_TABLES:
+                raise WorkspaceError(f"table '{table}' is required", 400)
+            if path.exists():
+                path.unlink()
+            return
+        missing = [c for c in COLUMNS[table] if c not in df.columns]
+        if missing:
+            raise WorkspaceError(f"{table}: missing columns {missing}", 422)
+        df.to_csv(path, index=False, lineterminator="\n")
+
+    # ------------------------------------------------------------------ runs
+    def run_dir(self, run_id: str) -> Path:
+        d = self.runs_dir / check_name(run_id, "run id")
+        if not (d / "run.json").exists():
+            raise WorkspaceError(f"run '{run_id}' not found", 404)
+        return d
+
+    def list_runs(self) -> list[dict]:
+        out = []
+        for d in sorted(self.runs_dir.iterdir(), reverse=True):
+            f = d / "run.json"
+            if f.exists():
+                out.append(json.loads(f.read_text(encoding="utf-8")))
+        return out
+
+    def run_json(self, run_id: str) -> dict:
+        d = self.run_dir(run_id)
+        meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+        summary = None
+        if meta.get("summary"):
+            summary = records(pd.read_csv(d / meta["summary"], keep_default_na=True))
+        return {**meta, "rows": summary}
+
+    def run_file(self, run_id: str, folder: str, filename: str) -> Path:
+        d = self.run_dir(run_id)
+        if filename not in RUN_FILES:
+            raise WorkspaceError(f"unknown file '{filename}'", 404)
+        sub = d / folder
+        if sub.parent != d or not sub.is_dir() or folder.startswith("."):
+            raise WorkspaceError(f"unknown folder '{folder}'", 404)
+        path = sub / filename
+        if not path.exists():
+            raise WorkspaceError(f"{folder}/{filename} not found", 404)
+        return path
+
+
+@dataclass
+class Run:
+    id: str
+    case: str
+    params: dict
+    status: str = "queued"
+    events: list[dict] = field(default_factory=list)
+    error: str = ""
+    cancel: threading.Event = field(default_factory=threading.Event)
+    thread: threading.Thread | None = None
+
+    def meta(self, summary: str | None = None) -> dict:
+        return {"id": self.id, "case": self.case, "params": self.params, "status": self.status,
+                "error": self.error, "summary": summary,
+                "solved": sum(1 for e in self.events if e["type"] == "solve_done")}
+
+
+class RunManager:
+    """One run at a time, in a background thread; events kept in memory for SSE."""
+
+    TERMINAL = {"done", "cancelled", "error"}
+
+    def __init__(self, ws: Workspace):
+        self.ws = ws
+        self.runs: dict[str, Run] = {}
+        self.lock = threading.Lock()
+
+    def active(self) -> Run | None:
+        return next((r for r in self.runs.values() if r.status in ("queued", "running")), None)
+
+    def start(self, case_name: str, scenarios="base", ps=None, budget="config",
+              time_limit: float = 600.0) -> Run:
+        case = self.ws.load(case_name)              # fails early if the case cannot be read
+        resolve_scenarios(scenarios, case)          # and if a scenario is unknown
+        with self.lock:
+            if self.active():
+                raise WorkspaceError("another run is in progress", 409)
+            run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+            params = {"scenarios": scenarios, "p": ps, "budget": budget, "time_limit": time_limit}
+            run = Run(id=run_id, case=case_name, params=params)
+            self.runs[run_id] = run
+        out = self.ws.runs_dir / run_id
+        out.mkdir(parents=True)
+        self._write_meta(run)
+
+        def work() -> None:
+            run.status = "running"
+            self._write_meta(run)
+            try:
+                batch = run_batch(case, scenarios, ps, budget, SolverOptions(time_limit=time_limit), out,
+                                  run.events.append, run.cancel)
+                run.status = "cancelled" if batch.cancelled else "done"
+                self._write_meta(run, batch.summary.name if batch.summary else None)
+            except Exception as exc:   # reported to the client, never raised in the thread
+                run.status, run.error = "error", f"{type(exc).__name__}: {exc}"
+                run.events.append({"type": "error", "message": run.error})
+                self._write_meta(run)
+
+        run.thread = threading.Thread(target=work, name=f"run-{run_id}", daemon=True)
+        run.thread.start()
+        return run
+
+    def _write_meta(self, run: Run, summary: str | None = None) -> None:
+        path = self.ws.runs_dir / run.id / "run.json"
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        meta = run.meta(summary or old.get("summary"))
+        meta["created"] = old.get("created") or dt.datetime.now().isoformat(timespec="seconds")
+        path.write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+
+    def get(self, run_id: str) -> Run:
+        check_name(run_id, "run id")
+        run = self.runs.get(run_id)
+        if run is None:
+            raise WorkspaceError(f"run '{run_id}' is not active in this session", 404)
+        return run
