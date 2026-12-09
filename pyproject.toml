@@ -25,6 +25,10 @@ dependencies = [
     "openpyxl>=3.1",
 ]
 
+[project.scripts]
+rno = "recycling_network_optimization.cli:main"
+recycling_network_optimization = "recycling_network_optimization.cli:main"
+
 [project.optional-dependencies]
 test = ["pytest>=8"]
 
