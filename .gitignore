@@ -24,3 +24,6 @@ README_ΦΑΚΕΛΟΥ_old.md
 Thumbs.db
 .vscode/
 .idea/
+
+# Frontend build output (built in CI for releases)
+src/recycling_network_optimization/api/static/

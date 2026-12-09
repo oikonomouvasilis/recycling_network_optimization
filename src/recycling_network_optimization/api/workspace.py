@@ -19,7 +19,7 @@ import pandas as pd
 import yaml
 
 from ..examples import example_path
-from ..io import COLUMNS, CONFIG_OPTIONAL_DEFAULTS, CONFIG_REQUIRED, OPTIONAL_TABLES, REQUIRED_TABLES, Case, load_case
+from ..io import COLUMNS, CaseError, _typed, CONFIG_OPTIONAL_DEFAULTS, CONFIG_REQUIRED, OPTIONAL_TABLES, REQUIRED_TABLES, Case, load_case
 from ..model import SolverOptions
 from ..runner import resolve_scenarios, run_batch
 
@@ -37,6 +37,34 @@ def check_name(name: str, what: str = "name") -> str:
     if not NAME.match(name or ""):
         raise WorkspaceError(f"invalid {what} '{name}': use letters, digits, '-' and '_' (max 64)", 400)
     return name
+
+
+ID_PREFIX = {"nodes": ("node_id", "N"), "sites": ("site_id", "S"), "ports": ("port_id", "P"),
+             "sea_legs": ("leg_id", "L"), "sizes": ("size_id", "Z")}
+
+
+def fill_ids(table: str, df: pd.DataFrame) -> pd.DataFrame:
+    """Give rows without an id a prefix plus a zero-padded number (first free one)."""
+    if table not in ID_PREFIX:
+        return df
+    col, prefix = ID_PREFIX[table]
+    df = df.copy()
+    if col not in df.columns:
+        df.insert(0, col, "")
+    ids = df[col].astype(object).where(df[col].notna(), "").astype(str).str.strip()
+    used = set(ids[ids != ""])
+    width = max(2, len(str(len(df))))
+    n = 0
+    for k in df.index[ids == ""]:
+        while True:
+            n += 1
+            new = f"{prefix}{n:0{width}d}"
+            if new not in used:
+                break
+        ids[k] = new
+        used.add(new)
+    df[col] = ids
+    return df
 
 
 def records(df: pd.DataFrame | None) -> list[dict] | None:
@@ -129,7 +157,20 @@ class Workspace:
         missing = [c for c in COLUMNS[table] if c not in df.columns]
         if missing:
             raise WorkspaceError(f"{table}: missing columns {missing}", 422)
+        as_text = df.astype(object).where(df.notna(), "").astype(str)
+        as_text.attrs["decimal"] = "."
+        try:
+            _typed(table, as_text)                   # numeric columns must parse before anything is written
+        except CaseError as exc:
+            raise WorkspaceError(str(exc), 422) from None
         df.to_csv(path, index=False, lineterminator="\n")
+
+    def save_scenario_file(self, name: str, filename: str, df: pd.DataFrame) -> str:
+        stem = check_name(Path(filename).stem, "file name")
+        d = self.case_dir(name) / "scenarios"
+        d.mkdir(exist_ok=True)
+        df.to_csv(d / f"{stem}.csv", index=False, lineterminator="\n")
+        return f"{stem}.csv"
 
     # ------------------------------------------------------------------ runs
     def run_dir(self, run_id: str) -> Path:

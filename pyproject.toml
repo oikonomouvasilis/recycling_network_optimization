@@ -40,6 +40,8 @@ Repository = "https://github.com/oikonomouvasilis/recycling_network_optimization
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/recycling_network_optimization"]
+# the built user interface is git-ignored but belongs in the wheel
+artifacts = ["src/recycling_network_optimization/api/static/**"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "cases/greece" = "recycling_network_optimization/examples/greece"
