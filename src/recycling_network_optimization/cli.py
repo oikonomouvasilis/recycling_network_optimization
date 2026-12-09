@@ -8,23 +8,8 @@ from pathlib import Path
 
 from . import __version__
 from .io import CaseError, load_case, validate
-from .model import SolverOptions, solve
-from .prep import prepare
-from .report import summary_row, write_run, write_summary
-from .scenarios import BASE, ScenarioError, apply_scenario, describe, scenario_ids
-
-
-def _scenarios(arg: str, case) -> list[str]:
-    if arg == "base":
-        return [BASE]
-    if arg == "all":
-        return [BASE] + scenario_ids(case)
-    wanted = [s.strip() for s in arg.split(",") if s.strip()]
-    known = {BASE, *scenario_ids(case)}
-    unknown = [s for s in wanted if s not in known]
-    if unknown:
-        raise ScenarioError(f"unknown scenarios: {', '.join(unknown)}")
-    return wanted
+from .model import SolverOptions
+from .runner import run_batch
 
 
 def _budget(arg: str | None):
@@ -53,28 +38,39 @@ def cmd_run(args) -> int:
         print("\nThe case is not valid; nothing was solved.", file=sys.stderr)
         return 1
     opts = SolverOptions(time_limit=args.time_limit, threads=args.threads, seed=args.seed)
-    budget = _budget(args.budget)
-    rows = []
     header = f"{'scenario':<10} {'p':>2}  {'status':<11} {'total EUR/yr':>14} {'investment EUR':>15}  open sites"
-    print(header)
-    print("-" * len(header))
-    for sc in _scenarios(args.scenarios, case):
-        sc_case = apply_scenario(case, sc)
-        desc = describe(case, sc)
-        prep = prepare(sc_case)
-        ps = args.p if args.p else sc_case.config["p"]
-        ps = ps if isinstance(ps, list) else [ps]
-        for p in ps:
-            r = solve(prep, int(p), budget, opts)
-            folder = write_run(r, sc_case, args.out, sc, desc, opts)
-            rows.append(summary_row(r, sc, desc, folder))
-            total = f"{r.objective:,.0f}" if r.feasible else "—"
-            inv = f"{r.investment:,.0f}" if r.investment is not None else "—"
-            sites = " ".join(f"{s}:{z}" for s, z in zip(r.open_sites.site_id, r.open_sites.size_id)) \
-                if r.feasible else r.cause
-            print(f"{sc:<10} {int(p):>2}  {r.status:<11} {total:>14} {inv:>15}  {sites}")
-    path = write_summary(rows, args.out)
-    print(f"\nSummary: {path}")
+
+    def show(e: dict) -> None:
+        if e["type"] == "start":
+            print(header)
+            print("-" * len(header))
+        elif e["type"] == "solve_done":
+            r = e["row"]
+            total = f"{r['total_eur']:,.0f}" if r["total_eur"] is not None else "-"
+            inv = f"{r['investment_eur']:,.0f}" if r["investment_eur"] is not None else "-"
+            print(f"{r['scenario']:<10} {r['p']:>2}  {r['status']:<11} {total:>14} {inv:>15}  "
+                  f"{r['open_sites'] or r['cause']}")
+
+    batch = run_batch(case, args.scenarios, args.p, _budget(args.budget), opts, args.out, show)
+    print(f"\nSummary: {batch.summary}")
+    return 0
+
+
+def cmd_ui(args) -> int:
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from .api import create_app
+
+    app = create_app(args.workspace)
+    url = f"http://127.0.0.1:{args.port}/"
+    print(f"Workspace: {app.state.workspace.root}")
+    print(f"Open {url}  (Ctrl+C to stop)")
+    if not args.no_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 
 
@@ -97,6 +93,13 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--threads", type=int, default=1)
     r.add_argument("--seed", type=int, default=0)
     r.set_defaults(func=cmd_run)
+
+    u = sub.add_parser("ui", help="start the local application in the browser")
+    u.add_argument("--workspace", type=Path, default=Path.home() / "rno-workspace",
+                   help="folder for cases and runs (default: ~/rno-workspace)")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--no-browser", action="store_true")
+    u.set_defaults(func=cmd_ui)
     return ap
 
 

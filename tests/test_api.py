@@ -1,0 +1,200 @@
+"""HTTP API: T10 (same results as the command line) and endpoint checks."""
+import io
+import json
+import time
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from recycling_network_optimization.api import create_app
+from recycling_network_optimization.cli import main
+
+
+@pytest.fixture()
+def client(tmp_path):
+    with TestClient(create_app(tmp_path / "ws")) as c:
+        yield c
+
+
+def wait(client, run_id, timeout=120):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        r = client.get(f"/api/runs/{run_id}").json()
+        if r["status"] in ("done", "cancelled", "error"):
+            return r
+        time.sleep(0.05)
+    raise TimeoutError(run_id)
+
+
+def run_via_api(client, case, **body):
+    client.post("/api/cases", json={"name": case, "example": case}).raise_for_status()
+    r = client.post("/api/runs", json={"case": case, **body})
+    assert r.status_code == 202, r.text
+    return wait(client, r.json()["id"])
+
+
+def cli_summary(root, tmp_path, case, *args):
+    out = tmp_path / f"cli_{case}"
+    assert main(["run", "--case", str(root / "cases" / case), "--out", str(out), *args]) == 0
+    return pd.read_csv(next(out.glob("*_summary.csv")))
+
+
+def _text(x):
+    return x if isinstance(x, str) else ""
+
+
+# ---------------------------------------------------------------- T10
+@pytest.mark.parametrize("case,body,args", [
+    ("toy", {"scenarios": "all"}, ["--scenarios", "all"]),
+    ("greece", {"scenarios": "base"}, ["--scenarios", "base"]),
+])
+def test_t10_api_equals_cli(client, root, tmp_path, case, body, args):
+    run = run_via_api(client, case, **body)
+    assert run["status"] == "done", run
+    api = pd.DataFrame(run["rows"])
+    cli = cli_summary(root, tmp_path, case, *args)
+    assert len(api) == len(cli)
+    for (_, a), (_, b) in zip(api.iterrows(), cli.iterrows()):
+        assert (a.scenario, a.p, a.status) == (b.scenario, b.p, b.status)
+        assert _text(a.open_sites) == _text(b.open_sites)
+        if a.status == "optimal":
+            assert a.total_eur == pytest.approx(b.total_eur, rel=1e-12)
+            assert a.investment_eur == pytest.approx(b.investment_eur, rel=1e-12)
+
+
+# ---------------------------------------------------------------- cases
+def test_health_and_examples(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+    assert client.get("/api/examples").json() == ["greece", "toy"]
+    assert "frontend" in client.get("/").text or "<html" in client.get("/").text.lower()
+
+
+def test_create_from_example_and_read(client):
+    r = client.post("/api/cases", json={"name": "g1", "example": "greece"})
+    assert r.status_code == 201
+    case = r.json()
+    assert len(case["tables"]["nodes"]) == 39 and case["config"]["p"] == [2, 3, 4, 5]
+    assert client.post("/api/cases", json={"name": "g1", "example": "greece"}).status_code == 409
+    assert [c["name"] for c in client.get("/api/cases").json()] == ["g1"]
+    assert client.get("/api/cases/g1/validate").json()["ok"] is True
+
+
+def test_empty_case_is_invalid_until_filled(client):
+    assert client.post("/api/cases", json={"name": "new"}).status_code == 201
+    v = client.get("/api/cases/new/validate").json()
+    assert v["ok"] is False
+
+
+@pytest.mark.parametrize("bad", ["../x", "a/b", "..", "x" * 65, "", "a b"])
+def test_rejects_bad_names(client, bad):
+    r = client.post("/api/cases", json={"name": bad})
+    assert r.status_code in (400, 404, 422)
+
+
+def test_path_traversal_on_files(client):
+    run = run_via_api(client, "toy", scenarios="base", p=[1])
+    rid = run["id"]
+    folder = run["rows"][0]["folder"]
+    assert client.get(f"/api/runs/{rid}/files/{folder}/solution.json").status_code == 200
+    assert client.get(f"/api/runs/{rid}/files/{folder}/config.yaml").status_code == 404
+    assert client.get(f"/api/runs/{rid}/files/..%2F..%2Fcases/solution.json").status_code == 404
+    assert client.get("/api/runs/..%2Fcases/summary.csv").status_code in (400, 404)
+
+
+def test_save_config_and_table(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    case = client.get("/api/cases/t").json()
+    cfg = case["config"]
+    cfg["diesel_eur_l"] = 1.8
+    assert client.put("/api/cases/t/config", json=cfg).json()["diesel_eur_l"] == 1.8
+    nodes = case["tables"]["nodes"]
+    nodes[0]["demand_t"] = 3100
+    r = client.put("/api/cases/t/tables/nodes", json={"rows": nodes})
+    assert r.status_code == 200 and r.json()["rows"][0]["demand_t"] == 3100
+    nodes[0]["demand_t"] = "abc"
+    assert client.put("/api/cases/t/tables/nodes", json={"rows": nodes}).status_code == 422
+    nodes[0]["demand_t"] = 3000
+    client.put("/api/cases/t/tables/nodes", json={"rows": nodes})
+    assert client.put("/api/cases/t/tables/ports", json={"rows": None}).status_code == 200
+    assert client.get("/api/cases/t").json()["tables"]["ports"] is None
+    assert client.put("/api/cases/t/tables/road", json={"rows": None}).status_code == 400
+    assert client.put("/api/cases/t/tables/nodes", json={"rows": [{"node_id": "A"}]}).status_code == 422
+
+
+def test_import_semicolon_csv_and_xlsx(client, toy):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    buf = io.StringIO()
+    toy.nodes.assign(demand_t=toy.nodes.demand_t + 0.5).to_csv(buf, sep=";", decimal=",", index=False)
+    r = client.post("/api/cases/t/import/nodes", files={"file": ("nodes.csv", buf.getvalue().encode("utf-8"))})
+    assert r.status_code == 200 and r.json()["rows"][0]["demand_t"] == 3000.5
+    xb = io.BytesIO()
+    toy.sizes.to_excel(xb, index=False, sheet_name="sizes")
+    r = client.post("/api/cases/t/import/sizes", files={"file": ("s.xlsx", xb.getvalue())}, data={"sheet": "sizes"})
+    assert r.status_code == 200 and len(r.json()["rows"]) == 2
+    assert client.post("/api/cases/t/import/nodes", files={"file": ("x.pdf", b"%PDF")}).status_code == 415
+
+
+def test_import_matrices(client, toy):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    d = toy.road.pivot(index="node_id", columns="site_id", values="distance_km").to_csv(sep=";", decimal=",")
+    t = toy.road.pivot(index="node_id", columns="site_id", values="toll_eur_oneway").to_csv(sep=";", decimal=",")
+    r = client.post("/api/cases/t/import-matrix/road", data={"price_year": "2025"},
+                    files={"distance": ("d.csv", d.encode()), "toll": ("t.csv", t.encode())})
+    assert r.status_code == 200 and len(r.json()["rows"]) == 14
+    sea = "node_id;S1;S2;S3\nE;F1;F1;\n"
+    r = client.post("/api/cases/t/import-matrix/sea_paths", files={"file": ("s.csv", sea.encode())})
+    assert r.status_code == 200 and len(r.json()["rows"]) == 2
+    assert client.get("/api/cases/t/validate").json()["ok"] is True
+
+
+def test_preview_fixed_cost(client):
+    client.post("/api/cases", json={"name": "g", "example": "greece"})
+    pv = client.get("/api/cases/g/preview/fixed-cost").json()
+    assert [s["size_id"] for s in pv["sizes"]] == ["Z25", "Z50", "Z75", "Z100"]
+    assert pv["sizes"][0]["Cf_eur"] == pytest.approx(2314923.94559348, rel=1e-7)
+    assert len(pv["sites"]) == 28 * 4
+
+
+# ---------------------------------------------------------------- runs
+def test_sse_progress_to_end(client):
+    client.post("/api/cases", json={"name": "toy", "example": "toy"})
+    rid = client.post("/api/runs", json={"case": "toy", "scenarios": "all"}).json()["id"]
+    events = []
+    with client.stream("GET", f"/api/runs/{rid}/events") as s:
+        for line in s.iter_lines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+    types = [e["type"] for e in events]
+    assert types[0] == "start" and types[-1] == "done"
+    assert types.count("solve_done") == events[0]["total"] == 8
+    run = wait(client, rid)
+    assert run["status"] == "done" and len(run["rows"]) == 8
+    assert client.get(f"/api/runs/{rid}/summary.xlsx").status_code == 200
+    assert client.get("/api/runs").json()[0]["id"] == rid
+
+
+def test_cancel(client):
+    client.post("/api/cases", json={"name": "g", "example": "greece"})
+    rid = client.post("/api/runs", json={"case": "g", "scenarios": "all"}).json()["id"]
+    assert client.post(f"/api/runs/{rid}/cancel").json()["cancel_requested"] is True
+    run = wait(client, rid)
+    assert run["status"] == "cancelled"
+    assert run["solved"] < 17 * 4
+
+
+def test_one_run_at_a_time_and_bad_requests(client):
+    client.post("/api/cases", json={"name": "g", "example": "greece"})
+    rid = client.post("/api/runs", json={"case": "g", "scenarios": "base"}).json()["id"]
+    assert client.post("/api/runs", json={"case": "g"}).status_code == 409
+    wait(client, rid)
+    assert client.post("/api/runs", json={"case": "g", "scenarios": "NOPE"}).status_code == 422
+    assert client.post("/api/runs", json={"case": "g", "budget": "lots"}).status_code == 422
+    assert client.post("/api/runs", json={"case": "missing"}).status_code == 404
+
+
+def test_budget_via_api(client):
+    run = run_via_api(client, "greece", scenarios="base", p=[2, 3], budget=35_000_000)
+    rows = {r["p"]: r for r in run["rows"]}
+    assert rows[2]["status"] == "infeasible" and rows[2]["cause"].startswith("budget (9)")
+    assert rows[3]["status"] == "optimal" and rows[3]["investment_eur"] <= 35_000_000

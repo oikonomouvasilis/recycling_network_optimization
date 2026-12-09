@@ -1,0 +1,233 @@
+"""HTTP API of the local application (FastAPI). Listens on 127.0.0.1 only (see ``rno ui``)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .. import __version__
+from ..examples import list_examples
+from ..io import COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate
+from ..prep import prepare
+from ..scenarios import ScenarioError
+from .workspace import Workspace, WorkspaceError, records
+
+STATIC = Path(__file__).resolve().parent / "static"
+DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]   # Vite dev server
+
+PLACEHOLDER = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Recycling network optimization</title>
+<body style="font-family:system-ui;max-width:40rem;margin:4rem auto;line-height:1.5">
+<h1>Recycling network optimization</h1><p>The server is running. The user interface is not built in this
+installation yet.</p><p>API documentation: <a href="/docs">/docs</a></p></body></html>"""
+
+
+class NewCase(BaseModel):
+    name: str
+    example: str | None = None
+
+
+class TableBody(BaseModel):
+    rows: list[dict[str, Any]] | None = Field(description="table rows; null removes an optional table")
+    columns: list[str] | None = None
+
+
+class RunRequest(BaseModel):
+    case: str
+    scenarios: str | list[str] = "base"
+    p: list[int] | None = None
+    budget: float | str | None = "config"
+    time_limit: float = 600.0
+
+
+async def _upload_to_temp(upload: UploadFile, folder: Path) -> Path:
+    suffix = Path(upload.filename or "").suffix.lower()
+    if suffix not in (".csv", ".txt", ".xlsx", ".xlsm"):
+        raise WorkspaceError(f"unsupported file type '{suffix}' (CSV or XLSX)", 415)
+    path = folder / f"upload{'.csv' if suffix == '.txt' else suffix}"
+    path.write_bytes(await upload.read())
+    return path
+
+
+def create_app(workspace: str | Path) -> FastAPI:
+    ws = Workspace(workspace)
+    app = FastAPI(title="Recycling network optimization", version=__version__)
+    app.state.workspace = ws
+    app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+
+    @app.exception_handler(WorkspaceError)
+    async def _ws_error(_: Request, exc: WorkspaceError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(CaseError)
+    async def _case_error(_: Request, exc: CaseError):
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    # ------------------------------------------------------------------ general
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "version": __version__, "workspace": str(ws.root)}
+
+    @app.get("/api/examples")
+    def examples():
+        return list_examples()
+
+    @app.get("/api/schema")
+    def schema():
+        return {"tables": COLUMNS}
+
+    # ------------------------------------------------------------------ cases
+    @app.get("/api/cases")
+    def cases():
+        return ws.list_cases()
+
+    @app.post("/api/cases", status_code=201)
+    def new_case(body: NewCase):
+        ws.create_case(body.name, body.example)
+        return ws.case_json(body.name)
+
+    @app.get("/api/cases/{name}")
+    def get_case(name: str):
+        return ws.case_json(name)
+
+    @app.put("/api/cases/{name}/config")
+    def put_config(name: str, cfg: dict[str, Any]):
+        ws.save_config(name, cfg)
+        return ws.case_json(name)["config"]
+
+    @app.put("/api/cases/{name}/tables/{table}")
+    def put_table(name: str, table: str, body: TableBody):
+        if body.rows is None:
+            ws.save_table(name, table, None)
+        else:
+            cols = body.columns or (list(body.rows[0]) if body.rows else COLUMNS.get(table, []))
+            ws.save_table(name, table, pd.DataFrame(body.rows, columns=cols))
+        ws.load(name)   # numeric columns must parse
+        return {"table": table, "rows": records(getattr(ws.load(name), table))}
+
+    @app.post("/api/cases/{name}/import/{table}")
+    async def import_table(name: str, table: str, file: UploadFile = File(...), sheet: str | None = Form(None)):
+        if table not in COLUMNS:
+            raise WorkspaceError(f"unknown table '{table}'", 404)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = await _upload_to_temp(file, Path(tmp))
+            df = _typed(table, read_table(path, sheet=sheet))
+        ws.save_table(name, table, df)
+        return {"table": table, "rows": records(getattr(ws.load(name), table))}
+
+    @app.post("/api/cases/{name}/import-matrix/road")
+    async def import_road_matrix(name: str, distance: UploadFile = File(...), toll: UploadFile = File(...),
+                                 price_year: int = Form(...)):
+        with tempfile.TemporaryDirectory() as tmp:
+            d_dir, t_dir = Path(tmp) / "d", Path(tmp) / "t"
+            d_dir.mkdir(), t_dir.mkdir()
+            dm = read_matrix(await _upload_to_temp(distance, d_dir))
+            tm = read_matrix(await _upload_to_temp(toll, t_dir))
+        ws.save_table(name, "road", road_from_matrices(dm, tm, price_year))
+        return {"table": "road", "rows": records(ws.load(name).road)}
+
+    @app.post("/api/cases/{name}/import-matrix/sea_paths")
+    async def import_sea_matrix(name: str, file: UploadFile = File(...)):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = read_matrix(await _upload_to_temp(file, Path(tmp)))
+        ws.save_table(name, "sea_paths", sea_paths_from_matrix(m.astype(object).where(m.notna(), None)))
+        return {"table": "sea_paths", "rows": records(ws.load(name).sea_paths)}
+
+    @app.get("/api/cases/{name}/validate")
+    def validate_case(name: str):
+        rep = validate(ws.load(name))
+        return {"ok": rep.ok, "checks": [c.__dict__ for c in rep.checks]}
+
+    @app.get("/api/cases/{name}/preview/fixed-cost")
+    def preview_fixed_cost(name: str):
+        case = ws.load(name)
+        rep = validate(case)
+        if not rep.ok:
+            raise WorkspaceError("the case is not valid; see /validate", 422)
+        prep = prepare(case)
+        sizes = prep.size_table().reset_index()
+        fixed = prep.fixed.reset_index().melt(id_vars="site_id", var_name="size_id", value_name="Cf_eur")
+        return {"sizes": records(sizes), "sites": records(fixed),
+                "base_price_year": case.config["base_price_year"]}
+
+    # ------------------------------------------------------------------ runs
+    @app.post("/api/runs", status_code=202)
+    def start_run(body: RunRequest):
+        if isinstance(body.budget, str) and body.budget != "config":
+            raise WorkspaceError("budget must be a number, null or 'config'", 422)
+        try:
+            run = ws.runs.start(body.case, body.scenarios, body.p, body.budget, body.time_limit)
+        except ScenarioError as exc:
+            raise WorkspaceError(str(exc), 422) from None
+        return run.meta()
+
+    @app.get("/api/runs")
+    def runs():
+        return ws.list_runs()
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: str):
+        return ws.run_json(run_id)
+
+    @app.post("/api/runs/{run_id}/cancel")
+    def cancel_run(run_id: str):
+        run = ws.runs.get(run_id)
+        run.cancel.set()
+        return {"id": run_id, "cancel_requested": True}
+
+    @app.get("/api/runs/{run_id}/events")
+    async def run_events(run_id: str, request: Request):
+        run = ws.runs.get(run_id)
+
+        async def stream():
+            i = 0
+            while True:
+                while i < len(run.events):
+                    e = run.events[i]
+                    i += 1
+                    yield f"event: {e['type']}\ndata: {json.dumps(e, default=str)}\n\n"
+                    if e["type"] in ws.runs.TERMINAL:
+                        return
+                if await request.is_disconnected():
+                    return
+                await asyncio.sleep(0.1)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/runs/{run_id}/solutions/{folder}")
+    def solution(run_id: str, folder: str):
+        return json.loads(ws.run_file(run_id, folder, "solution.json").read_text(encoding="utf-8"))
+
+    @app.get("/api/runs/{run_id}/files/{folder}/{filename}")
+    def run_file(run_id: str, folder: str, filename: str):
+        path = ws.run_file(run_id, folder, filename)
+        return FileResponse(path, filename=f"{folder}_{filename}")
+
+    @app.get("/api/runs/{run_id}/summary.{ext}")
+    def summary_file(run_id: str, ext: str):
+        d = ws.run_dir(run_id)
+        meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+        if ext not in ("csv", "xlsx") or not meta.get("summary"):
+            raise WorkspaceError("summary not available", 404)
+        path = d / (Path(meta["summary"]).stem + f".{ext}")
+        return FileResponse(path, filename=f"{run_id}_summary.{ext}")
+
+    # ------------------------------------------------------------------ user interface
+    if (STATIC / "index.html").exists():
+        app.mount("/", StaticFiles(directory=STATIC, html=True), name="ui")
+    else:
+        @app.get("/", response_class=HTMLResponse)
+        def placeholder():
+            return PLACEHOLDER
+
+    return app
