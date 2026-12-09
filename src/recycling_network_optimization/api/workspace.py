@@ -20,6 +20,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from .. import __version__
 from ..examples import example_path
 from ..io import COLUMNS, CaseError, _typed, CONFIG_OPTIONAL_DEFAULTS, CONFIG_REQUIRED, OPTIONAL_TABLES, REQUIRED_TABLES, Case, load_case
 from ..model import SolverOptions
@@ -224,7 +225,7 @@ class Run:
     def meta(self, summary: str | None = None) -> dict:
         return {"id": self.id, "case": self.case, "params": self.params, "status": self.status,
                 "error": self.error, "summary": summary,
-                "solved": sum(1 for e in self.events if e["type"] == "solve_done")}
+                "solved": sum(1 for e in self.events if e["type"] == "solve_done"), "version": __version__}
 
 
 class RunManager:

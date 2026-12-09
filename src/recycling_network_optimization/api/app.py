@@ -20,6 +20,7 @@ from .. import __version__
 from ..examples import list_examples
 from ..io import COLUMNS, OPTIONAL_COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate
 from ..prep import prepare, size_costs, size_table
+from ..runner import plan_batch
 from ..scenarios import ScenarioError
 from .workspace import Workspace, WorkspaceError, fill_ids, records
 
@@ -273,6 +274,17 @@ def create_app(workspace: str | Path) -> FastAPI:
         return {"routes": {"features": len(data.get("features", []))}}
 
     # ------------------------------------------------------------------ runs
+    @app.post("/api/runs/plan")
+    def run_plan(req: RunRequest):
+        """Solves of a batch and their infeasibility found without the solver (constraints 7 and 9)."""
+        if isinstance(req.budget, str) and req.budget != "config":
+            raise WorkspaceError("budget must be a number, null or 'config'", 422)
+        try:
+            items = plan_batch(ws.load(req.case), req.scenarios, req.p, req.budget)
+        except ScenarioError as exc:
+            raise WorkspaceError(str(exc), 422) from None
+        return {"total": len(items), "to_solve": sum(not i["cause"] for i in items), "items": items}
+
     @app.post("/api/runs", status_code=202)
     def start_run(body: RunRequest):
         if isinstance(body.budget, str) and body.budget != "config":
@@ -320,6 +332,24 @@ def create_app(workspace: str | Path) -> FastAPI:
     @app.get("/api/runs/{run_id}/solutions/{folder}")
     def solution(run_id: str, folder: str):
         return json.loads(ws.run_file(run_id, folder, "solution.json").read_text(encoding="utf-8"))
+
+    @app.get("/api/runs/{run_id}/workbook/{folder}")
+    def solution_workbook(run_id: str, folder: str):
+        """One XLSX with the tables of one solve (open sites, assignment, costs)."""
+        tables = {}
+        for sheet in ("open_sites", "assignment", "costs"):
+            try:
+                tables[sheet] = pd.read_csv(ws.run_file(run_id, folder, f"{sheet}.csv"))
+            except WorkspaceError:
+                continue                     # an infeasible solve has no solution tables
+        if not tables:
+            raise WorkspaceError(f"{folder}: no solution tables", 404)
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+            for sheet, df in tables.items():
+                df.to_excel(xw, sheet_name=sheet, index=False)
+        return Response(buf.getvalue(), headers={"Content-Disposition": f'attachment; filename="{folder}.xlsx"'},
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     @app.get("/api/runs/{run_id}/files/{folder}/{filename}")
     def run_file(run_id: str, folder: str, filename: str):

@@ -1,4 +1,5 @@
-import type { CaseData, FilePreview, Row, SizePreview, TableName, Validation } from "./types";
+import type { CaseData, FilePreview, Row, RunBody, RunMeta, RunPlan, SizePreview, Solution, SummaryRow, TableName,
+              Validation } from "./types";
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
@@ -70,6 +71,16 @@ export const api = {
     return call<{ rows: Row[] }>(`/api/cases/${encodeURIComponent(name)}/import-matrix/sea_paths`,
       { method: "POST", body: f });
   },
+  planRun: (body: RunBody) => call<RunPlan>("/api/runs/plan", json("POST", body)),
+  startRun: (body: RunBody & { time_limit?: number }) => call<RunMeta>("/api/runs", json("POST", body)),
+  runs: () => call<RunMeta[]>("/api/runs"),
+  run: (id: string) => call<RunMeta & { rows: SummaryRow[] | null }>(`/api/runs/${id}`),
+  cancelRun: (id: string) => call<RunMeta>(`/api/runs/${id}/cancel`, { method: "POST" }),
+  eventsUrl: (id: string) => `/api/runs/${id}/events`,
+  solution: (id: string, folder: string) => call<Solution>(`/api/runs/${id}/solutions/${encodeURIComponent(folder)}`),
+  workbookUrl: (id: string, folder: string) => `/api/runs/${id}/workbook/${encodeURIComponent(folder)}`,
+  runFileUrl: (id: string, folder: string, file: string) => `/api/runs/${id}/files/${encodeURIComponent(folder)}/${file}`,
+  summaryUrl: (id: string, ext: "csv" | "xlsx") => `/api/runs/${id}/summary.${ext}`,
   exportUrl: (name: string, table: TableName, ext: "csv" | "xlsx") =>
     `/api/cases/${encodeURIComponent(name)}/tables/${table}/export.${ext}`,
 };

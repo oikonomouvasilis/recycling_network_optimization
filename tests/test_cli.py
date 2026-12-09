@@ -35,7 +35,10 @@ def test_run_writes_folders(root, tmp_path):
     assert meta["highs"] and len(meta["inputs_sha256"]["combined"]) == 64
     summary = pd.read_csv(next(out.glob("*_summary.csv")))
     assert len(summary) == 8 and (out / summary.folder[0]).is_dir()
-    assert summary.loc[summary.scenario == "BASE", "stability"].eq(1.0).all()
+    base = summary[summary.scenario == "BASE"]
+    assert base["stability"].eq(1.0).all() and base["same_layout"].all() and base["changed_assignments"].eq(0).all()
+    feasible = summary[summary.status == "optimal"]
+    assert feasible["changed_assignments"].notna().all()
     # T2 raises demand by 50%: p = 1 is infeasible by capacity (19,500 > 15,000 t)
     t2 = summary[(summary.scenario == "T2") & (summary.p == 1)].iloc[0]
     assert t2.status == "infeasible" and t2.cause.startswith("capacity (7)")

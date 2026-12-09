@@ -24,10 +24,15 @@ class ScenarioError(CaseError):
     pass
 
 
-def scenario_ids(case: Case) -> list[str]:
+def scenario_ids(case: Case, active_only: bool = False) -> list[str]:
+    """Scenario ids in file order; with ``active_only``, without those that have a row with ``active`` = 0."""
     if case.scenarios is None:
         return []
-    return list(dict.fromkeys(case.scenarios["scenario_id"]))
+    ids = list(dict.fromkeys(case.scenarios["scenario_id"]))
+    if active_only and "active" in case.scenarios.columns:
+        off = set(case.scenarios.loc[case.scenarios["active"].fillna(1) == 0, "scenario_id"])
+        ids = [s for s in ids if s not in off]
+    return ids
 
 
 def describe(case: Case, scenario_id: str) -> str:

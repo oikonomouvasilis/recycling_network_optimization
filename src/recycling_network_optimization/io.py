@@ -37,7 +37,7 @@ COLUMNS: dict[str, list[str]] = {
 }
 OPTIONAL_COLUMNS: dict[str, list[str]] = {
     "sites": ["active"],
-    "scenarios": ["description"],
+    "scenarios": ["description", "active"],
 }
 REQUIRED_TABLES = ("nodes", "sites", "sizes", "capex", "road")
 OPTIONAL_TABLES = ("sea_legs", "sea_paths", "ports", "price_index", "scenarios")
@@ -51,12 +51,13 @@ NUMERIC: dict[str, list[str]] = {
     "sea_legs": ["truck_fare_eur_oneway", "price_year"],
     "ports": ["lat", "lon"],
     "price_index": ["year", "index"],
+    "scenarios": ["active"],
 }
 # Columns that may be left empty.
 NULLABLE: dict[str, set[str]] = {
     "nodes": {"region"},
     "sites": {"rent_eur_m2_month", "active"},
-    "scenarios": {"description"},
+    "scenarios": {"description", "active"},
 }
 
 CONFIG_REQUIRED = (

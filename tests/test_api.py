@@ -292,3 +292,38 @@ def test_routes_upload(client):
     assert client.put("/api/cases/t/routes", files={"file": ("r.geojson", b"[1]")}).status_code == 422
     client.put("/api/cases/t/routes")
     assert client.get("/api/cases/t").json()["routes"] is None
+
+
+def test_run_plan_reports_prechecked_infeasible(client):
+    client.post("/api/cases", json={"name": "g", "example": "greece"})
+    plan = client.post("/api/runs/plan", json={"case": "g", "scenarios": "all"}).json()
+    assert plan["total"] == 17 * 4
+    bad = {(i["scenario"], i["p"]) for i in plan["items"] if i["cause"]}
+    assert {("SC06", 2), ("SC15", 2)} <= bad
+    assert all("capacity (7)" in i["cause"] for i in plan["items"] if i["cause"])
+    assert client.post("/api/runs/plan", json={"case": "g", "scenarios": ["NOPE"]}).status_code == 422
+
+
+def test_inactive_scenario_skipped_by_all(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    sc = client.get("/api/cases/t").json()["tables"]["scenarios"]
+    first = sc[0]["scenario_id"]
+    rows = [dict(r, active=0 if r["scenario_id"] == first else None) for r in sc]
+    assert client.put("/api/cases/t/tables/scenarios", json={"rows": rows}).status_code == 200
+    plan = client.post("/api/runs/plan", json={"case": "t", "scenarios": "all"}).json()
+    assert first not in {i["scenario"] for i in plan["items"]}
+    plan = client.post("/api/runs/plan", json={"case": "t", "scenarios": [first]}).json()
+    assert {i["scenario"] for i in plan["items"]} == {first}
+
+
+def test_solution_workbook_and_stability(client):
+    client.post("/api/cases", json={"name": "toy", "example": "toy"})
+    rid = client.post("/api/runs", json={"case": "toy", "scenarios": "all"}).json()["id"]
+    run = wait(client, rid)
+    ok = next(r for r in run["rows"] if r["status"] == "optimal")
+    wb = client.get(f"/api/runs/{rid}/workbook/{ok['folder']}")
+    assert wb.status_code == 200
+    sheets = pd.read_excel(io.BytesIO(wb.content), sheet_name=None)
+    assert set(sheets) == {"open_sites", "assignment", "costs"} and len(sheets["assignment"]) > 0
+    base = [r for r in run["rows"] if r["scenario"] == "BASE"]
+    assert all(r["same_layout"] and r["changed_assignments"] == 0 for r in base)
