@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable
 
 from .io import Case
-from .model import SolverOptions, solve
+from .model import SolverOptions, _budget, precheck, solve
 from .prep import prepare
 from .report import summary_row, write_run, write_summary
 from .scenarios import BASE, ScenarioError, apply_scenario, describe, scenario_ids
@@ -18,12 +18,13 @@ Listener = Callable[[Event], None]
 
 
 def resolve_scenarios(spec: str | list[str], case: Case) -> list[str]:
-    """``base``, ``all`` or a list / comma-separated string of ids (``BASE`` for the base case)."""
+    """``base``, ``all`` (base and active scenarios) or a list / comma-separated string of ids
+    (``BASE`` for the base case; listed ids run even if inactive)."""
     if isinstance(spec, str):
         if spec == "base":
             return [BASE]
         if spec == "all":
-            return [BASE] + scenario_ids(case)
+            return [BASE] + scenario_ids(case, active_only=True)
         spec = [s.strip() for s in spec.split(",") if s.strip()]
     known = {BASE, *scenario_ids(case)}
     unknown = [s for s in spec if s not in known]
@@ -32,6 +33,28 @@ def resolve_scenarios(spec: str | list[str], case: Case) -> list[str]:
     if not spec:
         raise ScenarioError("no scenarios selected")
     return list(spec)
+
+
+def _jobs(case: Case, scenarios: str | list[str], ps: list[int] | None) -> list[tuple[str, Case, list[int]]]:
+    jobs = []
+    for sc in resolve_scenarios(scenarios, case):
+        sc_case = apply_scenario(case, sc)
+        p_list = ps if ps else sc_case.config["p"]
+        p_list = p_list if isinstance(p_list, (list, tuple)) else [p_list]
+        jobs.append((sc, sc_case, [int(p) for p in p_list]))
+    return jobs
+
+
+def plan_batch(case: Case, scenarios: str | list[str] = "base", ps: list[int] | None = None,
+               budget: float | None | str = "config") -> list[dict]:
+    """The solves of a batch with the infeasibility found before solving (empty ``cause`` = to solve)."""
+    out = []
+    for sc, sc_case, p_list in _jobs(case, scenarios, ps):
+        prep = prepare(sc_case)
+        b = _budget(prep, budget)
+        for p in p_list:
+            out.append({"scenario": sc, "description": describe(case, sc), "p": p, "cause": precheck(prep, p, b)})
+    return out
 
 
 @dataclass
@@ -52,13 +75,8 @@ def run_batch(case: Case, scenarios: str | list[str] = "base", ps: list[int] | N
     """
     emit = on_event or (lambda e: None)
     opts = options or SolverOptions()
-    ids = resolve_scenarios(scenarios, case)
-    jobs = []
-    for sc in ids:
-        sc_case = apply_scenario(case, sc)
-        p_list = ps if ps else sc_case.config["p"]
-        p_list = p_list if isinstance(p_list, (list, tuple)) else [p_list]
-        jobs.append((sc, sc_case, [int(p) for p in p_list]))
+    jobs = _jobs(case, scenarios, ps)
+    ids = [sc for sc, _, _ in jobs]
     total = sum(len(p) for _, _, p in jobs)
     emit({"type": "start", "total": total, "scenarios": ids})
     batch = Batch()

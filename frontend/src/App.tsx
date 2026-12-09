@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { LocationsPage } from "./pages/Locations";
 import { PriceIndexPage } from "./pages/PriceIndex";
+import { ResultsPage } from "./pages/Results";
 import { RoadPage } from "./pages/Road";
 import { SeaPage } from "./pages/Sea";
+import { ScenariosPage } from "./pages/Scenarios";
 import { SizesPage } from "./pages/Sizes";
 import { SettingsPage } from "./pages/Settings";
 import { useCase } from "./state";
@@ -22,7 +24,7 @@ const SCREENS = [
   { id: "results", label: "9 · Results" },
 ] as const;
 type Screen = (typeof SCREENS)[number]["id"];
-const READY = new Set<Screen>(["settings", "nodes", "sites", "sizes", "road", "sea", "index"]);
+const READY = new Set<Screen>(SCREENS.map((s) => s.id));
 
 function CaseBar({ onValidation }: { onValidation: () => void }) {
   const st = useCase();
@@ -100,6 +102,8 @@ export function App() {
   const st = useCase();
   const [screen, setScreen] = useState<Screen>("settings");
   const [checks, setChecks] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+  const goTo = (s: Screen) => { setScreen(s); window.scrollTo(0, 0); };
 
   return (
     <AppShell header={{ height: 56 }} navbar={{ width: 220, breakpoint: "sm" }} padding="md">
@@ -108,7 +112,7 @@ export function App() {
         {SCREENS.map((s) => (
           <NavLink key={s.id} label={s.label} active={screen === s.id} disabled={!st.data}
                    description={READY.has(s.id) ? undefined : "coming next"}
-                   onClick={() => { setScreen(s.id); window.scrollTo(0, 0); }} />
+                   onClick={() => goTo(s.id)} />
         ))}
       </AppShell.Navbar>
       <AppShell.Main>
@@ -127,7 +131,8 @@ export function App() {
           : screen === "road" ? <RoadPage />
           : screen === "sea" ? <SeaPage />
           : screen === "index" ? <PriceIndexPage />
-          : <Center h="50vh"><Text c="dimmed">This screen comes in the next development session.</Text></Center>}
+          : screen === "scenarios" ? <ScenariosPage goTo={goTo} openResults={(id) => { setRunId(id); goTo("results"); }} />
+          : <ResultsPage key={runId ?? "none"} runId={runId} setRunId={setRunId} />}
       </AppShell.Main>
       <ValidationDrawer opened={checks} onClose={() => setChecks(false)} />
     </AppShell>

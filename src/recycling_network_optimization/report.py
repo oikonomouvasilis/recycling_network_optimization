@@ -31,7 +31,8 @@ from .model import Result, SolverOptions
 
 SUMMARY_COLUMNS = [
     "scenario", "description", "p", "status", "cause", "total_eur", "fixed_eur", "tolls_fares_eur",
-    "fuel_co2_eur", "investment_eur", "budget_eur", "open_sites", "stability", "gap", "seconds", "folder",
+    "fuel_co2_eur", "investment_eur", "budget_eur", "open_sites", "stability", "same_layout",
+    "changed_assignments", "gap", "seconds", "folder",
 ]
 
 
@@ -127,28 +128,47 @@ def summary_row(result: Result, scenario: str, description: str, folder: Path | 
         "cause": result.cause, "total_eur": c.get("total_eur"), "fixed_eur": c.get("fixed_eur"),
         "tolls_fares_eur": c.get("tolls_fares_eur"), "fuel_co2_eur": c.get("fuel_co2_eur"),
         "investment_eur": result.investment, "budget_eur": result.budget, "open_sites": open_,
-        "stability": None, "gap": result.gap, "seconds": result.seconds,
+        "stability": None, "same_layout": None, "changed_assignments": None,
+        "gap": result.gap, "seconds": result.seconds,
         "folder": folder.name if folder else "",
+        # not written: node -> site, for the stability columns
+        "_assign": None if result.assignment is None else dict(zip(result.assignment["node_id"],
+                                                                   result.assignment["site_id"])),
     }
 
 
-def add_stability(summary: pd.DataFrame, base: str = "BASE") -> pd.DataFrame:
-    """Share of the base open sites (same p) that stay open in each scenario."""
+def add_stability(summary: pd.DataFrame, base: str = "BASE",
+                  assigns: dict[tuple[str, int], dict | None] | None = None) -> pd.DataFrame:
+    """Solution stability against the base case with the same p.
+
+    ``stability``: share of the base open sites that stay open; ``same_layout``: same sites with the
+    same sizes; ``changed_assignments``: nodes served by another site (needs ``assigns``).
+    """
     s = summary.copy()
-    sites = {(r.scenario, r.p): {x.split(":")[0] for x in str(r.open_sites).split()} for r in s.itertuples()
-             if r.open_sites}
-    vals = []
+    layout = {(r.scenario, r.p): set(str(r.open_sites).split()) for r in s.itertuples() if r.open_sites}
+    stab, same, changed = [], [], []
     for r in s.itertuples():
-        b = sites.get((base, r.p))
-        own = sites.get((r.scenario, r.p))
-        vals.append(len(b & own) / len(b) if b and own is not None else None)
-    s["stability"] = vals
+        b, own = layout.get((base, r.p)), layout.get((r.scenario, r.p))
+        if b and own is not None:
+            bs, os_ = {x.split(":")[0] for x in b}, {x.split(":")[0] for x in own}
+            stab.append(len(bs & os_) / len(bs))
+            same.append(b == own)
+        else:
+            stab.append(None)
+            same.append(None)
+        a_b = (assigns or {}).get((base, r.p))
+        a_o = (assigns or {}).get((r.scenario, r.p))
+        changed.append(sum(a_o.get(n) != site for n, site in a_b.items()) if a_b and a_o else None)
+    s["stability"] = stab
+    s["same_layout"] = same
+    s["changed_assignments"] = changed
     return s
 
 
 def write_summary(rows: list[dict], out: str | Path, date: str | None = None) -> Path:
     date = date or dt.date.today().isoformat()
-    df = add_stability(pd.DataFrame(rows, columns=SUMMARY_COLUMNS))
+    assigns = {(r["scenario"], r["p"]): r.get("_assign") for r in rows}
+    df = add_stability(pd.DataFrame(rows, columns=SUMMARY_COLUMNS), assigns=assigns)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     stem, n = f"{date}_summary", 2

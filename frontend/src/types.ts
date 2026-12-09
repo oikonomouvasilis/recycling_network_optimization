@@ -49,6 +49,70 @@ export interface LineFeature {
 
 export interface Lines { type: "FeatureCollection"; features: LineFeature[] }
 
+export interface RunBody {
+  case: string;
+  scenarios: string | string[];
+  p?: number[] | null;
+  budget?: number | null | "config";
+}
+
+export interface RunPlan {
+  total: number;
+  to_solve: number;
+  items: { scenario: string; description: string; p: number; cause: string }[];
+}
+
+export interface RunMeta {
+  id: string;
+  case: string;
+  params: { scenarios: string | string[]; p: number[] | null; budget: unknown; time_limit: number };
+  status: "queued" | "running" | "done" | "cancelled" | "error";
+  error: string | null;
+  summary: string | null;
+  solved: number;
+  created?: string;
+  version?: string;
+}
+
+export interface SummaryRow {
+  scenario: string;
+  description: string;
+  p: number;
+  status: string;
+  cause: string | null;
+  total_eur: number | null;
+  fixed_eur: number | null;
+  tolls_fares_eur: number | null;
+  fuel_co2_eur: number | null;
+  investment_eur: number | null;
+  budget_eur: number | null;
+  open_sites: string | null;
+  stability: number | null;
+  same_layout: boolean | null;
+  changed_assignments: number | null;
+  gap: number | null;
+  seconds: number | null;
+  folder: string;
+}
+
+export interface Solution {
+  scenario: string;
+  description: string;
+  p: number;
+  status: string;
+  cause: string;
+  objective_eur: number | null;
+  gap: number | null;
+  seconds: number;
+  budget_eur: number | null;
+  investment_eur: number | null;
+  costs: Record<string, number>;
+  open_sites: { site_id: string; size_id: string; capacity_t: number; inflow_t: number; fill: number; fixed_eur: number;
+                investment_eur: number }[] | null;
+  assignment: { node_id: string; site_id: string; W_t: number; d_km: number; sea: number; tolls_fares_eur: number;
+                fuel_co2_eur: number; CA_eur: number; trips?: number }[] | null;
+}
+
 export const COLUMNS: Record<TableName, string[]> = {
   nodes: ["node_id", "name", "region", "lat", "lon", "demand_t"],
   sites: ["site_id", "name", "lat", "lon", "rent_eur_m2_month", "active"],
@@ -59,7 +123,7 @@ export const COLUMNS: Record<TableName, string[]> = {
   sea_paths: ["node_id", "site_id", "leg_id"],
   ports: ["port_id", "name", "lat", "lon"],
   price_index: ["year", "index"],
-  scenarios: ["scenario_id", "parameter", "value", "description"],
+  scenarios: ["scenario_id", "parameter", "value", "description", "active"],
 };
 
 export const NUMERIC = new Set([
