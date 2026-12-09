@@ -1,9 +1,8 @@
 import { Card, Grid, Group, Stack, Text, Title } from "@mantine/core";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { DataTable } from "../components/DataTable";
-import { ImportDialog } from "../components/ImportDialog";
 import { MapView, type Layer } from "../components/MapView";
-import { newId, TableSensitivity } from "../components/Sensitivity";
+import { TableSensitivity } from "../components/Sensitivity";
 import { useCase } from "../state";
 import { COLUMNS, type Row } from "../types";
 
@@ -12,8 +11,7 @@ const fmt = (v: number, d = 0) => (Number.isFinite(v) ? v.toLocaleString("en", {
 
 /** Demand nodes (UI-F2) and candidate sites (UI-F3): table on the left, map on the right. */
 export function LocationsPage({ layer }: { layer: Layer }) {
-  const { data, setTable, replaceScenarios } = useCase();
-  const [altOpen, setAltOpen] = useState(false);
+  const { data, setTable } = useCase();
   const nodes = useMemo(() => data?.tables.nodes ?? [], [data]);
   const sites = useMemo(() => data?.tables.sites ?? [], [data]);
   const rows = layer === "nodes" ? nodes : sites;
@@ -39,11 +37,6 @@ export function LocationsPage({ layer }: { layer: Layer }) {
   const maxP = Array.isArray(cfg.p) ? Math.max(...(cfg.p as number[])) : n(cfg.p);
   const baseRent = n(cfg.rent_eur_m2_month);
 
-  const scenarioFileAdded = (file: string) => {
-    const all = data.tables.scenarios ?? [];
-    replaceScenarios(() => false, [{ scenario_id: newId(all, `file_${layer}`), parameter: `file:${layer}`, value: file,
-                                     description: `alternative ${layer} (${file})` }]);
-  };
 
   return (
     <Stack>
@@ -81,15 +74,13 @@ export function LocationsPage({ layer }: { layer: Layer }) {
       </Grid>
       <Card withBorder padding="sm" maw={720}>
         {layer === "nodes" ? (
-          <TableSensitivity label="all demand" params={["demand_multiplier", "multiplier:nodes.demand_t"]} fileTable="nodes"
-                            onUploadAlternative={() => setAltOpen(true)} />
+          <TableSensitivity label="all demand" params={["demand_multiplier", "multiplier:nodes.demand_t"]} fileTable="nodes" />
         ) : (
           <TableSensitivity label="all rents (sites and default)" params={["multiplier:sites.rent_eur_m2_month"]} fileTable="sites"
                             extra={Number.isFinite(baseRent) ? (f) => [{ parameter: "rent_eur_m2_month", value: +(baseRent * f).toFixed(6) }] : undefined}
-                            onUploadAlternative={() => setAltOpen(true)} />
+/>
         )}
       </Card>
-      <ImportDialog table={layer} opened={altOpen} onClose={() => setAltOpen(false)} asScenario onScenarioFile={scenarioFileAdded} />
     </Stack>
   );
 }

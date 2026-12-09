@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..examples import list_examples
 from ..io import COLUMNS, OPTIONAL_COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate
-from ..prep import prepare
+from ..prep import prepare, size_costs, size_table
 from ..scenarios import ScenarioError
 from .workspace import Workspace, WorkspaceError, fill_ids, records
 
@@ -40,6 +40,14 @@ class NewCase(BaseModel):
 class TableBody(BaseModel):
     rows: list[dict[str, Any]] | None = Field(description="table rows; null removes an optional table")
     columns: list[str] | None = None
+
+
+class SizePreview(BaseModel):
+    """Unsaved state of the screen; anything left out is taken from the saved case."""
+    config: dict[str, Any] | None = None
+    sizes: list[dict[str, Any]] | None = None
+    capex: list[dict[str, Any]] | None = None
+    price_index: list[dict[str, Any]] | None = None
 
 
 class RunRequest(BaseModel):
@@ -219,6 +227,50 @@ def create_app(workspace: str | Path) -> FastAPI:
         fixed = prep.fixed.reset_index().melt(id_vars="site_id", var_name="size_id", value_name="Cf_eur")
         return {"sizes": records(sizes), "sites": records(fixed),
                 "base_price_year": case.config["base_price_year"]}
+
+    @app.post("/api/cases/{name}/preview/sizes")
+    def preview_sizes(name: str, body: SizePreview):
+        """Fixed cost per size (P1, default rent) from the screen's unsaved tables, computed by prep."""
+        case = ws.load(name)
+        if body.config is not None:
+            case.config = {**case.config, **body.config}
+        for table in ("sizes", "capex", "price_index"):
+            rows = getattr(body, table)
+            if rows is not None:
+                setattr(case, table, _typed(table, pd.DataFrame(rows, columns=COLUMNS[table])))
+        def relevant(cid: str) -> bool:
+            head, _, rest = cid.partition(".")
+            if head in ("schema", "empty"):
+                return rest.split(".")[0] in ("sizes", "capex", "price_index")
+            return cid in ("config.keys", "ids.sizes", "prices.index") or head in ("sizes", "capex")
+
+        problems = [c for c in validate(case).checks if not c.ok and c.level == "error" and relevant(c.id)]
+        if problems:
+            return {"ok": False, "problems": [f"{c.name}: {c.detail}" for c in problems], "sizes": []}
+        try:
+            costs = size_costs(case)
+        except (CaseError, KeyError, ValueError) as exc:
+            return {"ok": False, "problems": [str(exc)], "sizes": []}
+        rent = case.config.get("rent_eur_m2_month")
+        table = size_table(costs, rent if rent is not None else 0.0).reset_index()
+        return {"ok": True, "problems": [], "sizes": records(table),
+                "base_price_year": case.config.get("base_price_year"), "rent_eur_m2_month": rent}
+
+    @app.put("/api/cases/{name}/routes")
+    async def put_routes(name: str, file: UploadFile | None = File(None)):
+        """Store routes.geojson (road geometry for the map only); no file removes it."""
+        path = ws.case_dir(name) / "routes.geojson"
+        if file is None:
+            path.unlink(missing_ok=True)
+            return {"routes": None}
+        try:
+            data = json.loads(await file.read())
+        except ValueError as exc:
+            raise WorkspaceError(f"routes: not valid JSON ({exc})", 422) from exc
+        if not isinstance(data, dict) or data.get("type") != "FeatureCollection":
+            raise WorkspaceError("routes: expected a GeoJSON FeatureCollection", 422)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return {"routes": {"features": len(data.get("features", []))}}
 
     # ------------------------------------------------------------------ runs
     @app.post("/api/runs", status_code=202)

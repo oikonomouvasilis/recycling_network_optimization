@@ -1,4 +1,4 @@
-import type { CaseData, FilePreview, Row, TableName, Validation } from "./types";
+import type { CaseData, FilePreview, Row, SizePreview, TableName, Validation } from "./types";
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
@@ -46,6 +46,28 @@ export const api = {
     if (sheet) f.append("sheet", sheet);
     const path = asScenarioFile ? "scenario-files" : "import";
     return call<{ rows?: Row[]; file?: string }>(`/api/cases/${encodeURIComponent(name)}/${path}/${table}`,
+      { method: "POST", body: f });
+  },
+  previewSizes: (name: string, body: { config?: Record<string, unknown>; sizes?: Row[]; capex?: Row[];
+                                      price_index?: Row[] | null }) =>
+    call<SizePreview>(`/api/cases/${encodeURIComponent(name)}/preview/sizes`, json("POST", body)),
+  putRoutes: (name: string, file: File | null) => {
+    const f = new FormData();
+    if (file) f.append("file", file);
+    return call<{ routes: { features: number } | null }>(`/api/cases/${encodeURIComponent(name)}/routes`,
+      { method: "PUT", body: f });
+  },
+  importRoadMatrix: (name: string, distance: File, toll: File, priceYear: number) => {
+    const f = new FormData();
+    f.append("distance", distance);
+    f.append("toll", toll);
+    f.append("price_year", String(priceYear));
+    return call<{ rows: Row[] }>(`/api/cases/${encodeURIComponent(name)}/import-matrix/road`, { method: "POST", body: f });
+  },
+  importSeaMatrix: (name: string, file: File) => {
+    const f = new FormData();
+    f.append("file", file);
+    return call<{ rows: Row[] }>(`/api/cases/${encodeURIComponent(name)}/import-matrix/sea_paths`,
       { method: "POST", body: f });
   },
   exportUrl: (name: string, table: TableName, ext: "csv" | "xlsx") =>

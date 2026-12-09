@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -362,6 +363,25 @@ def _scenario_param_known(param: str, cfg: dict, case: Case) -> bool:
     return False
 
 
+EARTH_RADIUS_KM = 6371.0088
+
+
+def straight_km(case: Case) -> pd.Series | None:
+    """Great-circle (haversine) distance of every road pair, indexed by (node_id, site_id)."""
+    road = case.road
+    if road is None or not len(road):
+        return None
+    n = case.nodes.drop_duplicates("node_id").set_index("node_id")[["lat", "lon"]]
+    s = case.sites.drop_duplicates("site_id").set_index("site_id")[["lat", "lon"]]
+    keep = road["node_id"].isin(n.index) & road["site_id"].isin(s.index)
+    r = road[keep]
+    lat1, lon1 = np.radians(n.loc[r["node_id"]].to_numpy()).T
+    lat2, lon2 = np.radians(s.loc[r["site_id"]].to_numpy()).T
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    d = 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(a))
+    return pd.Series(d, index=pd.MultiIndex.from_arrays([r["node_id"], r["site_id"]]))
+
+
 def validate(case: Case) -> ValidationReport:
     """Generic checks of input schema v1.3. Case-specific checks belong in tests."""
     out: list[Check] = []
@@ -434,6 +454,17 @@ def validate(case: Case) -> ValidationReport:
         f"min {road['distance_km'].min()} km, max {road['distance_km'].max()} km")
     add("road.toll", "road: tolls >= 0", bool((road["toll_eur_oneway"] >= 0).all()),
         f"mean {road['toll_eur_oneway'].mean():.2f}")
+    straight = straight_km(case)
+    if straight is not None:
+        sea = set(zip(case.sea_paths["node_id"], case.sea_paths["site_id"])) if case.sea_paths is not None else set()
+        ratio = road.set_index(["node_id", "site_id"])["distance_km"] / straight
+        land = ratio[[p not in sea for p in ratio.index]]
+        short = list(land[land < 1 - 1e-6].index)
+        add("road.straight_min", "road: distance not shorter than straight line (pairs without ship)", not short,
+            f"{len(short)} pairs" + (f", e.g. {short[:3]}" if short else ""))
+        long = list(land[land > 3].index)
+        add("road.straight_max", "road: distance at most 3 x straight line (pairs without ship)", not long,
+            f"{len(long)} pairs" + (f", e.g. {long[:3]}" if long else ""), "warning")
 
     # Sea ------------------------------------------------------------------
     if case.sea_paths is not None and len(case.sea_paths):

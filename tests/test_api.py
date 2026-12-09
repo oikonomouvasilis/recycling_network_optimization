@@ -265,3 +265,30 @@ def test_scenario_file_upload_and_run(client, toy):
     run = wait(client, rid)
     rows = {r["scenario"]: r for r in run["rows"]}
     assert rows["ALT"]["total_eur"] > rows["BASE"]["total_eur"]
+
+
+def test_preview_sizes_unsaved(client):
+    client.post("/api/cases", json={"name": "g", "example": "greece"})
+    saved = client.get("/api/cases/g/preview/fixed-cost").json()["sizes"]
+    pv = client.post("/api/cases/g/preview/sizes", json={}).json()
+    assert pv["ok"] and [s["Cf_eur"] for s in pv["sizes"]] == pytest.approx([s["Cf_eur"] for s in saved], rel=1e-12)
+    case = client.get("/api/cases/g").json()
+    capex = [dict(r, capex_eur=r["capex_eur"] * 2) for r in case["tables"]["capex"]]
+    pv2 = client.post("/api/cases/g/preview/sizes", json={"capex": capex, "config": {"discount_rate": 0.0}}).json()
+    assert pv2["ok"] and pv2["sizes"][0]["investment_eur"] == pytest.approx(2 * pv["sizes"][0]["investment_eur"])
+    assert client.get("/api/cases/g").json()["tables"]["capex"][0]["capex_eur"] == case["tables"]["capex"][0]["capex_eur"]
+    capex[0]["capex_eur"] = None
+    bad = client.post("/api/cases/g/preview/sizes", json={"capex": capex}).json()
+    assert not bad["ok"] and any("capex" in p for p in bad["problems"])
+
+
+def test_routes_upload(client):
+    client.post("/api/cases", json={"name": "t", "example": "toy"})
+    gj = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"node_id": "A", "site_id": "S1"},
+          "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}}]}
+    r = client.put("/api/cases/t/routes", files={"file": ("r.geojson", json.dumps(gj).encode())})
+    assert r.json() == {"routes": {"features": 1}}
+    assert client.get("/api/cases/t").json()["routes"]["features"][0]["properties"]["site_id"] == "S1"
+    assert client.put("/api/cases/t/routes", files={"file": ("r.geojson", b"[1]")}).status_code == 422
+    client.put("/api/cases/t/routes")
+    assert client.get("/api/cases/t").json()["routes"] is None

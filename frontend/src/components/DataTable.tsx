@@ -1,7 +1,7 @@
 import { Button, Group, Menu, Text } from "@mantine/core";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi, type GridReadyEvent } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
-import { useCallback, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { useCase } from "../state";
 import { COLUMNS, NUMERIC, type Row, type TableName } from "../types";
@@ -13,10 +13,14 @@ interface Props {
   table: TableName;
   height?: number | string;
   columnLabels?: Record<string, string>;
-  extraColumns?: ColDef[];
+  columns?: string[];              // shown columns (default: all of the table)
+  fill?: Row;                      // values for hidden columns of new rows
+  extraColumns?: ColDef<Row>[];
+  toolbar?: ReactNode;             // extra buttons
+  importButton?: boolean;
 }
 
-function parseCell(col: string, text: string): string | number | null {
+export function parseCell(col: string, text: string): string | number | null {
   const t = text.trim();
   if (!NUMERIC.has(col)) return t;
   if (t === "") return null;
@@ -29,13 +33,16 @@ function parseCell(col: string, text: string): string | number | null {
 }
 
 /** Editable table of one input file, with paste from spreadsheets, import and export. */
-export function DataTable({ table, height = 420, columnLabels = {}, extraColumns = [] }: Props) {
+export function DataTable({ table, height = 420, columnLabels = {}, columns, fill, extraColumns = [],
+                            toolbar, importButton = true }: Props) {
   const { name, data, setTable } = useCase();
   const rows: Row[] = useMemo(() => data?.tables[table] ?? [], [data, table]);
   const gridApi = useRef<GridApi<Row> | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [selected, setSelected] = useState(0);
-  const cols = COLUMNS[table];
+  const all = COLUMNS[table];
+  const cols = columns ?? all;
+  const blank = (): Row => ({ ...Object.fromEntries(all.map((c) => [c, null])), ...(fill ?? {}) });
 
   const columnDefs = useMemo<ColDef<Row>[]>(() => [
     ...cols.map((c): ColDef<Row> => ({
@@ -46,14 +53,11 @@ export function DataTable({ table, height = 420, columnLabels = {}, extraColumns
       valueParser: (p) => parseCell(c, String(p.newValue ?? "")),
       cellClassRules: { "cell-bad": (p) => NUMERIC.has(c) && p.value != null && p.value !== "" && typeof p.value !== "number" },
     })),
-    ...(extraColumns as ColDef<Row>[]),
+    ...extraColumns,
   ], [cols, columnLabels, extraColumns]);
 
-  const commit = useCallback(() => {
-    const out: Row[] = [];
-    gridApi.current?.forEachNode((n) => n.data && out.push({ ...n.data }));
-    setTable(table, out);
-  }, [setTable, table]);
+  // AG Grid edits the row objects in place; a row's position in `rows` is found by identity.
+  const commit = useCallback(() => setTable(table, rows.map((r) => ({ ...r }))), [setTable, table, rows]);
 
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
     const g = gridApi.current;
@@ -66,23 +70,24 @@ export function DataTable({ table, height = 420, columnLabels = {}, extraColumns
     const displayed = g.getAllDisplayedColumns().map((c) => c.getColId()).filter((c) => cols.includes(c));
     const start = displayed.indexOf(focus.column.getColId());
     if (start < 0) return;
-    const current: Row[] = [];
-    g.forEachNode((n) => n.data && current.push({ ...n.data }));
+    const order: number[] = [];                             // displayed position -> index in rows
+    g.forEachNodeAfterFilterAndSort((n) => { if (n.data) order.push(rows.indexOf(n.data)); });
+    const next = rows.map((r) => ({ ...r }));
     lines.forEach((line, k) => {
-      const r = focus.rowIndex + k;
-      while (current.length <= r) current.push(Object.fromEntries(cols.map((c) => [c, null])));
+      let idx = order[focus.rowIndex + k];
+      if (idx === undefined) { next.push(blank()); idx = next.length - 1; }
       line.split("\t").forEach((cell, j) => {
         const col = displayed[start + j];
-        if (col) current[r][col] = parseCell(col, cell);
+        if (col) next[idx][col] = parseCell(col, cell);
       });
     });
-    setTable(table, current);
+    setTable(table, next);
   };
 
-  const addRow = () => setTable(table, [...rows, Object.fromEntries(cols.map((c) => [c, null]))]);
+  const addRow = () => setTable(table, [...rows, blank()]);
   const deleteSelected = () => {
-    const sel = new Set(gridApi.current?.getSelectedNodes().map((n) => n.rowIndex));
-    setTable(table, rows.filter((_, k) => !sel.has(k)));
+    const sel = new Set((gridApi.current?.getSelectedNodes() ?? []).map((n) => n.data));
+    setTable(table, rows.filter((r) => !sel.has(r)));
   };
 
   return (
@@ -92,7 +97,7 @@ export function DataTable({ table, height = 420, columnLabels = {}, extraColumns
         <Button size="xs" variant="light" color="red" disabled={!selected} onClick={deleteSelected}>
           Delete {selected ? `(${selected})` : ""}
         </Button>
-        <Button size="xs" variant="light" onClick={() => setImportOpen(true)}>Import file…</Button>
+        {importButton && <Button size="xs" variant="light" onClick={() => setImportOpen(true)}>Import file…</Button>}
         <Menu>
           <Menu.Target><Button size="xs" variant="default" disabled={!name}>Export</Button></Menu.Target>
           <Menu.Dropdown>
@@ -100,7 +105,8 @@ export function DataTable({ table, height = 420, columnLabels = {}, extraColumns
             <Menu.Item component="a" href={name ? api.exportUrl(name, table, "xlsx") : undefined}>XLSX</Menu.Item>
           </Menu.Dropdown>
         </Menu>
-        <Text size="xs" c="dimmed">{rows.length} rows · paste from a spreadsheet into the focused cell · export uses the last saved version</Text>
+        {toolbar}
+        <Text size="xs" c="dimmed">{rows.length} rows · paste from a spreadsheet into the focused cell</Text>
       </Group>
       <div style={{ height }} onPaste={onPaste}>
         <AgGridReact<Row>
@@ -114,7 +120,7 @@ export function DataTable({ table, height = 420, columnLabels = {}, extraColumns
           stopEditingWhenCellsLoseFocus
         />
       </div>
-      <ImportDialog table={table} opened={importOpen} onClose={() => setImportOpen(false)} />
+      {importButton && <ImportDialog table={table} opened={importOpen} onClose={() => setImportOpen(false)} />}
     </div>
   );
 }
