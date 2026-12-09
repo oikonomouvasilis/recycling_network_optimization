@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "recycling_network_optimization"
+version = "0.1.0.dev0"
+description = "Capacitated, single-assignment location of recycling sorting centres with discrete sizes and a fixed number of facilities (MILP, HiGHS)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "LICENSE-DATA.md"]
+requires-python = ">=3.11"
+authors = [{ name = "Vasileios Oikonomou" }]
+keywords = ["facility location", "recycling", "MILP", "HiGHS", "reverse logistics"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+    "highspy>=1.16,<2",
+    "pandas>=2.1",
+    "pyyaml>=6",
+    "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/oikonomouvasilis/recycling_network_optimization"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/recycling_network_optimization"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

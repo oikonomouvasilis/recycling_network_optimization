@@ -1,0 +1,4 @@
+site_id,name,lat,lon,rent_eur_m2_month,active
+S1,Site 1,40.10,20.20,,1
+S2,Site 2,40.20,21.10,3.5,
+S3,Site 3,39.70,21.40,,1

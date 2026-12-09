@@ -1,0 +1,6 @@
+node_id,name,region,lat,lon,demand_t
+A,Node A,West,40.00,20.00,3000
+B,Node B,West,40.20,20.30,2500
+C,Node C,East,40.10,21.00,4000
+D,Node D,East,40.40,21.20,1500
+E,Node E,,39.60,21.50,2000

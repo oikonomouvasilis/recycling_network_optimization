@@ -1,0 +1,20 @@
+# Εξάγεται από ΔΕΔΟΜΕΝΑ_v4_ΥΠΟΛΟΓΙΣΜΟΙ.xlsx (φύλλο ΕΞ_config) με export_inputs.py — μην το επεξεργάζεστε απευθείας.
+# Χρηματικά ποσά: τιμές του base_price_year, χωρίς ΦΠΑ.
+case: greece_2023_demand
+base_price_year: 2025
+currency: EUR
+p: [2, 3, 4, 5]
+utilization: 1
+payload_t: 5
+payload_max_t: 5.5
+fuel_empty_l_100km: 17.82
+fuel_full_l_100km: 23.466
+diesel_eur_l: 1.25
+co2_kg_per_l: 2.64
+co2_eur_t: 73.5
+discount_rate: 0.04
+rent_eur_m2_month: 5
+budget_eur: null
+recovery_rate: 0.414
+price_index_file: price_index.csv
+solver: HiGHS
