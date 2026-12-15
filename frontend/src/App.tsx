@@ -10,21 +10,11 @@ import { SeaPage } from "./pages/Sea";
 import { ScenariosPage } from "./pages/Scenarios";
 import { SizesPage } from "./pages/Sizes";
 import { SettingsPage } from "./pages/Settings";
+import { PageGuide, StepBar } from "./components/Steps";
+import { STEPS, type Screen } from "./guides";
 import { useCase } from "./state";
 
-const SCREENS = [
-  { id: "settings", label: "1 · Settings" },
-  { id: "nodes", label: "2 · Demand nodes" },
-  { id: "sites", label: "3 · Candidate sites" },
-  { id: "sizes", label: "4 · Facility sizes" },
-  { id: "road", label: "5 · Road network" },
-  { id: "sea", label: "6 · Sea transport" },
-  { id: "index", label: "7 · Price index" },
-  { id: "scenarios", label: "8 · Scenarios & run" },
-  { id: "results", label: "9 · Results" },
-] as const;
-type Screen = (typeof SCREENS)[number]["id"];
-const READY = new Set<Screen>(SCREENS.map((s) => s.id));
+const READY = new Set<Screen>(STEPS.map((s) => s.id));
 
 function CaseBar({ onValidation }: { onValidation: () => void }) {
   const st = useCase();
@@ -35,6 +25,9 @@ function CaseBar({ onValidation }: { onValidation: () => void }) {
   useEffect(() => { api.cases().then((c) => setCases(c.map((x) => x.name))).catch(() => undefined); }, [st.name]);
 
   const loadExample = async () => {
+    // an unchanged copy of the example is opened again; a new copy is made only when all copies were changed
+    const copy = await api.exampleCopy("greece").catch(() => ({ name: null }));
+    if (copy.name) { if (copy.name !== st.name) await st.open(copy.name); return; }
     const existing = new Set(cases);
     let n = "greece";
     for (let k = 2; existing.has(n); k++) n = `greece-${k}`;
@@ -55,7 +48,7 @@ function CaseBar({ onValidation }: { onValidation: () => void }) {
       <Group gap="sm" wrap="nowrap">
         {st.validation && (
           <Badge style={{ cursor: "pointer" }} color={errors ? "red" : warnings ? "yellow" : "green"} onClick={onValidation}>
-            {errors ? `${errors} errors` : "Valid"}{warnings ? ` · ${warnings} warnings` : ""}
+            {errors ? `${errors} errors` : "Valid"}{warnings ? `, ${warnings} warnings` : ""}
           </Badge>
         )}
         <Button size="xs" disabled={!st.dirty.size} loading={st.busy} onClick={st.save}>
@@ -109,8 +102,9 @@ export function App() {
     <AppShell header={{ height: 56 }} navbar={{ width: 220, breakpoint: "sm" }} padding="md">
       <AppShell.Header><CaseBar onValidation={() => setChecks(true)} /></AppShell.Header>
       <AppShell.Navbar p="xs">
-        {SCREENS.map((s) => (
-          <NavLink key={s.id} label={s.label} active={screen === s.id} disabled={!st.data}
+        {STEPS.map((s, k) => (
+          <NavLink key={s.id} label={s.label} leftSection={<Text span size="sm" c="dimmed" w={14} ta="right">{k + 1}</Text>}
+                   active={screen === s.id} disabled={!st.data}
                    description={READY.has(s.id) ? undefined : "coming next"}
                    onClick={() => goTo(s.id)} />
         ))}
@@ -124,7 +118,10 @@ export function App() {
               <Text size="sm" c="dimmed">Cases are stored in your workspace folder.</Text>
             </Stack>
           </Center>
-        ) : screen === "settings" ? <SettingsPage />
+        ) : <>
+          <StepBar screen={screen} goTo={goTo} />
+          <PageGuide screen={screen} />
+          {screen === "settings" ? <SettingsPage />
           : screen === "nodes" ? <LocationsPage key="nodes" layer="nodes" />
           : screen === "sites" ? <LocationsPage key="sites" layer="sites" />
           : screen === "sizes" ? <SizesPage />
@@ -133,6 +130,7 @@ export function App() {
           : screen === "index" ? <PriceIndexPage />
           : screen === "scenarios" ? <ScenariosPage goTo={goTo} openResults={(id) => { setRunId(id); goTo("results"); }} />
           : <ResultsPage key={runId ?? "none"} runId={runId} setRunId={setRunId} />}
+        </>}
       </AppShell.Main>
       <ValidationDrawer opened={checks} onClose={() => setChecks(false)} />
     </AppShell>

@@ -6,6 +6,7 @@ import { ChecksBox } from "../components/Checks";
 import { DataTable } from "../components/DataTable";
 import { MatrixGrid, type Cell } from "../components/MatrixGrid";
 import { ScalarSensitivity, TableSensitivity } from "../components/Sensitivity";
+import { HelpTitle } from "../components/Help";
 import { useCase } from "../state";
 import type { Row, SizePreview } from "../types";
 
@@ -97,6 +98,16 @@ export function SizesPage() {
     };
   }, [preview, data]);
 
+  // conversion factor of the investments to the base price year (display only; the solver does the same)
+  const priceFactor = useMemo(() => {
+    const base = Number(data?.config.base_price_year), from = capexYear;
+    const idx = new Map((data?.tables.price_index ?? []).map((r) => [Number(r.year), Number(r.index)]));
+    const a = idx.get(base), b = from == null ? undefined : idx.get(from);
+    return a && b && from !== base ? { from, to: base, f: a / b } : null;
+  }, [data, capexYear]);
+
+  const indexSource = String(((data?.config.notes as Record<string, string> | null) ?? {}).price_index ?? "").trim();
+
   if (!data) return null;
   const cur = String(data.config.currency ?? "");
 
@@ -109,18 +120,23 @@ export function SizesPage() {
         <Grid.Col span={{ base: 12, lg: 7 }}>
           <Card withBorder padding="sm">
             <Group justify="space-between" align="flex-end" mb="xs">
-              <Text fw={500}>Sizes</Text>
+              <HelpTitle title="Sizes" help={{
+                what: "One row per discrete facility size: capacity, annual operating cost and area. The year at the right is the price year of the operating costs.",
+                used: "The model opens at most one size per site (constraint 3). Saved as sizes.csv." }} />
               <YearInput label="Price year of operating costs" rows={sizes}
                          onSet={(y) => setTable("sizes", sizes.map((r) => ({ ...r, price_year: y })))} />
             </Group>
-            <DataTable table="sizes" height={220} columns={["size_id", "capacity_t", "opex_eur_year", "area_m2"]}
+            <DataTable table="sizes" height={270} columns={["size_id", "capacity_t", "opex_eur_year", "area_m2"]}
                        fill={{ price_year: commonYear(sizes).year }}
                        columnLabels={{ capacity_t: "capacity (t/year)", opex_eur_year: `opex (${cur}/year)`, area_m2: "area (m²)" }} />
           </Card>
         </Grid.Col>
         <Grid.Col span={{ base: 12, lg: 5 }}>
           <Card withBorder padding="sm">
-            <Text fw={500} mb="xs">Investment components</Text>
+            <Group mb="xs"><HelpTitle title="Investment components" help={{
+              what: "Parts of the investment with their own service life N_m (e.g. equipment, vehicles, works). A new name is kept when you leave the field.",
+              used: "Each component is spread over its service life with the capital recovery factor CRF(r, N_m), r = discount rate of Settings.",
+              formula: "CRF(r, N) = r (1 + r)^N ÷ ((1 + r)^N − 1)" }} /></Group>
             <Table fz="xs">
               <Table.Thead><Table.Tr><Table.Th>Component</Table.Th><Table.Th>Service life (years)</Table.Th><Table.Th /></Table.Tr></Table.Thead>
               <Table.Tbody>
@@ -141,9 +157,18 @@ export function SizesPage() {
       </Grid>
       <Card withBorder padding="sm">
         <Group justify="space-between" align="flex-end" mb="xs">
-          <Text fw={500}>Investment per size and component ({cur})</Text>
+          <HelpTitle title={`Investment per size and component (${cur})`} help={{
+            what: "Investment C^EQ_sm of each size in each component, in the price year at the right. An empty cell is an error: write 0 if a component does not exist for a size.",
+            used: "Converted to the base price year with the Price index, then turned into an annual cost with CRF (P1).",
+            formula: "price × index(base year) ÷ index(price year)" }} />
           <YearInput label="Price year of investments" rows={capex} onSet={(y) => writeCapex(comps, amount, y)} />
         </Group>
+        {priceFactor && (
+          <Text size="xs" c="dimmed" mb={4}>
+            {priceFactor.from} → {priceFactor.to}: × {priceFactor.f.toLocaleString("en", { maximumFractionDigits: 4 })} (Price index).
+            {" "}Source of the index: {indexSource || "not given — write it on screen 7 · Price index"}
+          </Text>
+        )}
         {comps.length && sizeIds.length ? (
           <MatrixGrid rowIds={sizeIds} colIds={comps.map((c) => c.name)} rowHeader="size" get={amount} onChange={onMatrix}
                       height={50 + 42 * sizeIds.length} />
@@ -151,7 +176,10 @@ export function SizesPage() {
       </Card>
 
       <Card withBorder padding="sm">
-        <Text fw={500}>Annual fixed cost per size (live, base year {String(data.config.base_price_year ?? "—")}, default rent)</Text>
+        <HelpTitle title={`Annual fixed cost per size (live, base year ${String(data.config.base_price_year ?? "—")}, default rent)`} help={{
+          what: "The annual fixed cost C^f of each size, computed as you type with the same code as the solver: annuity of the investments, operating cost and rent at the default rent. The chart shows the cost per tonne of capacity.",
+          used: "C^f enters the objective (1) for every opened facility. Sites with their own rent have a different rent part.",
+          formula: "C^f_is = Σ_m CRF(r, N_m) · C^EQ_sm + C^OP_s + 12 · A_s · ρ_i" }} />
         <Text size="xs" c="dimmed" mb="xs">Same calculation as the solver: C^f = Σ CRF·investment + operating cost + 12·area·rent. Sites with their own rent differ.</Text>
         {preview && !preview.ok && (
           <Alert color="yellow" mb="xs" title="Preview not available">{preview.problems.slice(0, 5).map((p) => <div key={p}>{p}</div>)}</Alert>
@@ -186,6 +214,9 @@ export function SizesPage() {
         <Grid.Col span={{ base: 12, lg: 6 }}>
           <Card withBorder padding="sm">
             <Stack gap="sm">
+              <HelpTitle title="Sensitivity" help={{
+                what: "Changes for scenarios: a factor on all investments or all operating costs, or another service life of a component.",
+                used: "Each change you switch on becomes a scenario of the run (screen 8); the base case is not changed." }} />
               <TableSensitivity label="all investments" params={["multiplier:capex.capex_eur"]} fileTable="capex" />
               <TableSensitivity label="all operating costs" params={["multiplier:sizes.opex_eur_year"]} fileTable="sizes" />
               {comps.map((c) => (

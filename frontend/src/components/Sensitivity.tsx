@@ -2,7 +2,9 @@ import { ActionIcon, Button, Group, NumberInput, SegmentedControl, Stack, Switch
 import { useMemo, useState } from "react";
 import { useCase } from "../state";
 import type { Row, TableName } from "../types";
+import { downloadTemplate, HelpTitle } from "./Help";
 import { ImportDialog } from "./ImportDialog";
+import { COLUMNS } from "../types";
 
 /** Scenarios that consist only of rows whose parameter is in `params` (single-parameter variations). */
 function ownScenarios(all: Row[], params: string[]): { own: Row[]; combined: string[] } {
@@ -146,12 +148,15 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
       {(on || items.length + fileRows.length > 0) && (
         <Stack gap={4} pl="md">
           {factors && <>
-          <Text size="xs" fw={500}>Factor on the whole column</Text>
+          <HelpTitle size="xs" title="Factor on the whole column" help={{
+            what: "A scenario that multiplies every value of the column by the same factor (e.g. × 1.2 = +20%).",
+            used: "Each factor is a separate scenario in scenarios.csv; it runs for every p and is compared with the base in Results." }} />
           {items.map((v, k) => (
             <Group key={v.id} gap="xs" wrap="nowrap">
               <Text size="xs" w={110} c="dimmed" truncate>{v.id}</Text>
               <NumberInput size="xs" w={100} prefix="× " value={Number(v.value)} decimalScale={4} step={0.05}
                            onChange={(x) => { const n = [...items]; n[k] = { ...v, value: Number(x) }; writeFactors(n); }} />
+              <Text size="xs" w={60} c={Number(v.value) >= 1 ? "red" : "green"}>{`${Number(v.value) >= 1 ? "+" : ""}${((Number(v.value) - 1) * 100).toFixed(1)}%`}</Text>
               <TextInput size="xs" placeholder="label (optional)" value={v.description}
                          onChange={(e) => { const n = [...items]; n[k] = { ...v, description: e.currentTarget.value }; writeFactors(n); }} />
               <ActionIcon size="sm" variant="subtle" color="red" aria-label="Remove"
@@ -164,7 +169,9 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
           </Button>
           </>}
           {files && <>
-          <Text size="xs" fw={500} mt={4}>Alternative files</Text>
+          <HelpTitle size="xs" title="Alternative files" help={{
+            what: `A complete ${fileTable} file with other values, used instead of the base file in one scenario.`,
+            used: "Download the template (or export the current table), change the values, then upload it. Each file is a separate scenario." }} />
           {fileRows.map((r) => (
             <Group key={String(r.scenario_id)} gap="xs">
               <Text size="xs" w={110} c="dimmed">{String(r.scenario_id)}</Text>
@@ -173,7 +180,10 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
                           onClick={() => replaceScenarios((x) => x.scenario_id === r.scenario_id, [])}>×</ActionIcon>
             </Group>
           ))}
-          <Button size="compact-xs" variant="light" w="fit-content" onClick={() => setUploading(true)}>Upload alternative file</Button>
+          <Group gap="xs">
+            <Button size="compact-xs" variant="light" onClick={() => setUploading(true)}>Upload alternative file</Button>
+            <Button size="compact-xs" variant="subtle" onClick={() => downloadTemplate(fileTable, COLUMNS[fileTable])}>Template (CSV)</Button>
+          </Group>
           </>}
         </Stack>
       )}

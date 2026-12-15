@@ -13,7 +13,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
@@ -105,8 +105,9 @@ class Case:
     path: Path | None = None
     warnings: list[str] = field(default_factory=list)
 
-    def copy(self) -> "Case":
-        return copy.deepcopy(self)
+    def copy(self) -> Case:
+        """Deep copy; the route geometry (display only, never changed by scenarios) is shared, not copied."""
+        return copy.deepcopy(self, {id(self.routes): self.routes})
 
     def active_sites(self) -> pd.DataFrame:
         """Sites that take part in the model (``active`` empty or non-zero)."""

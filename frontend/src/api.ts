@@ -1,5 +1,5 @@
 import type { CaseData, FilePreview, Row, RunBody, RunMeta, RunPlan, SizePreview, Solution, SummaryRow, TableName,
-              Validation } from "./types";
+              Validation, OsrmJob } from "./types";
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
@@ -24,6 +24,11 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 export const api = {
   examples: () => call<string[]>("/api/examples"),
+  osrmStart: (name: string, server: string | null, pause: number) =>
+    call<OsrmJob>(`/api/cases/${encodeURIComponent(name)}/routes/osrm`, json("POST", { server, pause })),
+  osrmStatus: (name: string) => call<OsrmJob>(`/api/cases/${encodeURIComponent(name)}/routes/osrm`),
+  osrmCancel: (name: string) => call<OsrmJob>(`/api/cases/${encodeURIComponent(name)}/routes/osrm`, { method: "DELETE" }),
+  exampleCopy: (example: string) => call<{ name: string | null }>(`/api/examples/${encodeURIComponent(example)}/copy`),
   cases: () => call<{ name: string; modified: string }[]>("/api/cases"),
   createCase: (name: string, example?: string) =>
     call<CaseData>("/api/cases", json("POST", { name, example: example ?? null })),
@@ -72,7 +77,7 @@ export const api = {
       { method: "POST", body: f });
   },
   planRun: (body: RunBody) => call<RunPlan>("/api/runs/plan", json("POST", body)),
-  startRun: (body: RunBody & { time_limit?: number }) => call<RunMeta>("/api/runs", json("POST", body)),
+  startRun: (body: RunBody & { time_limit?: number; second_best?: boolean }) => call<RunMeta>("/api/runs", json("POST", body)),
   runs: () => call<RunMeta[]>("/api/runs"),
   run: (id: string) => call<RunMeta & { rows: SummaryRow[] | null }>(`/api/runs/${id}`),
   cancelRun: (id: string) => call<RunMeta>(`/api/runs/${id}/cancel`, { method: "POST" }),

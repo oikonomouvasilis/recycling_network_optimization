@@ -32,7 +32,8 @@ from .model import Result, SolverOptions
 SUMMARY_COLUMNS = [
     "scenario", "description", "p", "status", "cause", "total_eur", "fixed_eur", "tolls_fares_eur",
     "fuel_co2_eur", "investment_eur", "budget_eur", "open_sites", "stability", "same_layout",
-    "changed_assignments", "gap", "seconds", "folder",
+    "changed_assignments", "gap", "seconds", "verified", "lp_bound_eur", "lp_gap", "dual_bound_eur",
+    "second_total_eur", "second_diff_pct", "second_open_sites", "folder",
 ]
 
 
@@ -83,6 +84,9 @@ def result_dict(result: Result, scenario: str, description: str) -> dict:
         "cause": result.cause, "objective_eur": result.objective, "gap": result.gap,
         "seconds": result.seconds, "budget_eur": result.budget, "investment_eur": result.investment,
         "costs": result.costs,
+        "verified": result.verified, "checks": result.checks,
+        "dual_bound_eur": result.dual_bound, "lp_bound_eur": result.lp_bound, "lp_gap": result.lp_gap,
+        "second_best": result.second,
     }
     d["open_sites"] = [] if result.open_sites is None else result.open_sites.to_dict(orient="records")
     d["assignment"] = [] if result.assignment is None else result.assignment.to_dict(orient="records")
@@ -113,6 +117,7 @@ def write_run(result: Result, case: Case, out: str | Path, scenario: str = "BASE
         "solver_options": asdict(options or SolverOptions()),
         "written_at": dt.datetime.now().isoformat(timespec="seconds"),
         "status": result.status, "seconds": result.seconds, "gap": result.gap,
+        "verified": result.verified, "dual_bound_eur": result.dual_bound, "lp_bound_eur": result.lp_bound,
     }
     with open(folder / "run_meta.json", "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=1, default=str)
@@ -130,6 +135,11 @@ def summary_row(result: Result, scenario: str, description: str, folder: Path | 
         "investment_eur": result.investment, "budget_eur": result.budget, "open_sites": open_,
         "stability": None, "same_layout": None, "changed_assignments": None,
         "gap": result.gap, "seconds": result.seconds,
+        "verified": result.verified, "lp_bound_eur": result.lp_bound, "lp_gap": result.lp_gap,
+        "dual_bound_eur": result.dual_bound,
+        "second_total_eur": (result.second or {}).get("objective"),
+        "second_diff_pct": (result.second or {}).get("diff_pct"),
+        "second_open_sites": (result.second or {}).get("open_sites"),
         "folder": folder.name if folder else "",
         # not written: node -> site, for the stability columns
         "_assign": None if result.assignment is None else dict(zip(result.assignment["node_id"],

@@ -1,7 +1,6 @@
 """Model (1)-(9): T5 on the synthetic case, structural checks, infeasibility paths."""
 import itertools
 
-import pandas as pd
 import pytest
 
 from recycling_network_optimization.model import INFEASIBLE, OPTIMAL, precheck, solve

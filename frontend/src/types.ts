@@ -92,8 +92,19 @@ export interface SummaryRow {
   changed_assignments: number | null;
   gap: number | null;
   seconds: number | null;
+  verified?: boolean | null;
+  lp_bound_eur?: number | null;
+  lp_gap?: number | null;
+  dual_bound_eur?: number | null;
+  second_total_eur?: number | null;
+  second_diff_pct?: number | null;
+  second_open_sites?: string | null;
   folder: string;
 }
+
+export interface SolutionCheck { check: string; ok: boolean; detail: string }
+export interface SecondBest { status: string; objective: number | null; open_sites: string; investment?: number;
+                              diff_eur?: number; diff_pct?: number; gap?: number; verified?: boolean; cause?: string }
 
 export interface Solution {
   scenario: string;
@@ -107,6 +118,12 @@ export interface Solution {
   budget_eur: number | null;
   investment_eur: number | null;
   costs: Record<string, number>;
+  verified?: boolean | null;
+  checks?: SolutionCheck[];
+  dual_bound_eur?: number | null;
+  lp_bound_eur?: number | null;
+  lp_gap?: number | null;
+  second_best?: SecondBest | null;
   open_sites: { site_id: string; size_id: string; capacity_t: number; inflow_t: number; fill: number; fixed_eur: number;
                 investment_eur: number }[] | null;
   assignment: { node_id: string; site_id: string; W_t: number; d_km: number; sea: number; tolls_fares_eur: number;
@@ -131,3 +148,9 @@ export const NUMERIC = new Set([
   "price_year", "capex_eur", "life_years", "distance_km", "toll_eur_oneway", "truck_fare_eur_oneway",
   "year", "index",
 ]);
+
+/** Download of road geometry from an OSRM server (map only). */
+export interface OsrmJob {
+  state: "idle" | "running" | "done" | "cancelled" | "error";
+  done?: number; total?: number; failed?: number; lines?: number | null; error?: string | null;
+}

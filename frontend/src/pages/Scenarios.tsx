@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { ChecksBox } from "../components/Checks";
 import { DataTable } from "../components/DataTable";
+import { HelpButton, HelpTitle } from "../components/Help";
+import { describeChange, layoutText, scenarioText } from "../scenarioText";
 import { useCase } from "../state";
 import type { Row, RunMeta, RunPlan, SummaryRow } from "../types";
 
@@ -67,6 +69,7 @@ export function ScenariosPage({ goTo, openResults }: Props) {
   const [plan, setPlan] = useState<RunPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [timeLimit, setTimeLimit] = useState<number>(600);
+  const [secondBest, setSecondBest] = useState(false);
   useEffect(() => {
     if (!name || dirty.size) { setPlan(null); return; }
     setPlanError(null);
@@ -89,7 +92,7 @@ export function ScenariosPage({ goTo, openResults }: Props) {
     const es = new EventSource(api.eventsUrl(id));
     source.current = es;
     es.addEventListener("start", (e) => { const d = JSON.parse((e as MessageEvent).data); setTotal(d.total); started.current = Date.now(); });
-    es.addEventListener("solve_start", (e) => { const d = JSON.parse((e as MessageEvent).data); setCurrent(`${d.scenario} · p = ${d.p}`); });
+    es.addEventListener("solve_start", (e) => { const d = JSON.parse((e as MessageEvent).data); setCurrent(`${scenarioText(d.scenario, data)}, p = ${d.p}`); });
     es.addEventListener("solve_done", (e) => { const d = JSON.parse((e as MessageEvent).data); setDone((x) => [...x, d.row]); });
     for (const t of ["done", "cancelled", "error"] as const) {
       es.addEventListener(t, (e) => {
@@ -106,7 +109,7 @@ export function ScenariosPage({ goTo, openResults }: Props) {
     if (!name) return;
     setRunError(null); setDone([]); setTotal(plan?.total ?? 0); setState("running");
     try {
-      const r = await api.startRun({ case: name, scenarios: "all", time_limit: timeLimit });
+      const r = await api.startRun({ case: name, scenarios: "all", time_limit: timeLimit, second_best: secondBest });
       setRun(r);
       started.current = Date.now();
       listen(r.id);
@@ -130,16 +133,30 @@ export function ScenariosPage({ goTo, openResults }: Props) {
 
       <Card withBorder padding="sm">
         <Group justify="space-between" mb="xs">
-          <Text fw={500}>{groups.length} scenarios · {groups.filter(([, rs]) => isActive(rs)).length} active</Text>
+          <HelpTitle title={`${groups.length} scenarios · ${groups.filter(([, rs]) => isActive(rs)).length} active`} help={{
+            what: "All scenarios of the case. A scenario changes one value of the base case (or several, if rows share an id); it is made with the Sensitivity controls of screens 1–7 or imported from a scenarios file.",
+            used: "Each active scenario is solved for every p, next to the base case; the base case itself is not changed. Results compares them on screen 9." }} />
           <Group gap="xs">
+            <HelpButton title="Combine selected" help={{
+              what: "Tick two or more scenarios and combine them into one scenario that applies all their changes together (e.g. higher diesel and higher CO₂ price).",
+              used: "The combined scenario takes the id of the first; scenarios that change the same parameter cannot be combined." }} />
             <Button size="xs" variant="light" disabled={picked.size < 2 || clash} onClick={combine}>Combine selected</Button>
             {clash && <Text size="xs" c="red">the selected scenarios change the same parameter</Text>}
           </Group>
         </Group>
         <Table fz="xs" striped highlightOnHover>
           <Table.Thead><Table.Tr>
-            <Table.Th w={30} /><Table.Th>id</Table.Th><Table.Th>changes</Table.Th><Table.Th>description</Table.Th>
-            <Table.Th>defined on</Table.Th><Table.Th>active</Table.Th><Table.Th w={30} />
+            <Table.Th w={30} /><Table.Th>id</Table.Th>
+            <Table.Th><Group gap={4} wrap="nowrap">changes<HelpButton title="changes" help={{
+              what: "What the scenario changes: the quantity, its base value → the value of the scenario, and the change in %. Hover a line for the parameter as stored in scenarios.csv.",
+              used: "Applied to a copy of the base case before the costs P1–P4 are computed." }} /></Group></Table.Th>
+            <Table.Th><Group gap={4} wrap="nowrap">description<HelpButton title="description" help={{
+              what: "Free text that explains the scenario (e.g. the source of the value). Edit it here.", used: "Shown in the results and the reports only." }} /></Group></Table.Th>
+            <Table.Th><Group gap={4} wrap="nowrap">defined on<HelpButton title="defined on" help={{
+              what: "The screen where the changed value is defined; click to go there and edit the scenario in its Sensitivity control.", used: "Navigation only." }} /></Group></Table.Th>
+            <Table.Th><Group gap={4} wrap="nowrap">active<HelpButton title="active" help={{
+              what: "Switched off = the scenario is kept in the file but not solved.", used: "Only active scenarios enter the run plan." }} /></Group></Table.Th>
+            <Table.Th w={30} />
           </Table.Tr></Table.Thead>
           <Table.Tbody>
             {groups.map(([id, rs]) => {
@@ -149,7 +166,7 @@ export function ScenariosPage({ goTo, openResults }: Props) {
                   <Table.Td><Checkbox size="xs" checked={picked.has(id)} aria-label={`select ${id}`}
                                       onChange={(e) => { const on = e.currentTarget.checked; setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; }); }} /></Table.Td>
                   <Table.Td><b>{id}</b></Table.Td>
-                  <Table.Td>{rs.map((r, k) => <div key={k}><code>{String(r.parameter)}</code> = {String(r.value)}</div>)}</Table.Td>
+                  <Table.Td>{rs.map((r, k) => <div key={k} title={`${String(r.parameter)} = ${String(r.value)}`}>{describeChange(String(r.parameter), r.value, data)}</div>)}</Table.Td>
                   <Table.Td><TextInput size="xs" defaultValue={rs.map((r) => String(r.description ?? "")).filter(Boolean).join("; ")}
                                        key={`${id}-${rs.length}`} onBlur={(e) => setDescription(id, e.currentTarget.value)} /></Table.Td>
                   <Table.Td>{screens.map((o) => <Anchor key={o.screen} size="xs" mr={6} onClick={() => goTo(o.screen)}>{o.label}</Anchor>)}</Table.Td>
@@ -163,25 +180,31 @@ export function ScenariosPage({ goTo, openResults }: Props) {
         {!groups.length && <Text size="sm" c="dimmed">No scenarios. Use the Sensitivity controls on screens 1–7, or import a scenarios file below.</Text>}
         <Accordion mt="xs" variant="contained">
           <Accordion.Item value="raw">
-            <Accordion.Control><Text size="sm">scenarios.csv (all rows; import and export for other cases)</Text></Accordion.Control>
+            <Accordion.Control><Group gap={6}><Text size="sm">scenarios.csv (all rows; import and export for other cases)</Text><HelpButton title="scenarios.csv" help={{
+              what: "The scenarios file itself: one row per change (scenario_id, parameter, value, description). Rows with the same scenario_id are applied together.",
+              used: "Import a file to reuse scenarios from another case; export to edit them in a spreadsheet." }} /></Group></Accordion.Control>
             <Accordion.Panel><DataTable table="scenarios" height={260} /></Accordion.Panel>
           </Accordion.Item>
         </Accordion>
       </Card>
 
       <Card withBorder padding="sm">
-        <Text fw={500} mb="xs">Run plan</Text>
+        <HelpTitle title="Run plan" help={{
+          what: "The solves of the run: the base case and every active scenario, each for every p of Settings. Before solving, the capacity check of constraint (7) finds the solves that cannot be feasible.",
+          used: "Infeasible solves are recorded as results with their cause and are not sent to the solver.",
+          formula: "infeasible if p · u · max K < Σ_j W_j" }} />
         {dirty.size > 0 && <Alert color="orange" mb="xs">Save the case first: the plan and the run use the saved files.</Alert>}
         {planError && <Alert color="red" mb="xs">{planError}</Alert>}
+        {!plan && !planError && dirty.size === 0 && name && <Text size="sm" c="dimmed">Preparing the run plan…</Text>}
         {plan && (
           <Stack gap={4}>
-            <Text size="sm">{plan.total} solves (base + {groups.filter(([, rs]) => isActive(rs)).length} active scenarios × {ps.length} values of p) ·{" "}
-              <b>{plan.to_solve}</b> to solve · {infeasible.length} infeasible before solving</Text>
+            <Text size="sm">{plan.total} solves (base + {groups.filter(([, rs]) => isActive(rs)).length} active scenarios × {ps.length} values of p):{" "}
+              <b>{plan.to_solve}</b> to solve, {infeasible.length} infeasible before solving</Text>
             {infeasible.length > 0 && (
               <Table fz="xs" withTableBorder>
                 <Table.Tbody>
                   {infeasible.map((i) => (
-                    <Table.Tr key={`${i.scenario}-${i.p}`}><Table.Td w={90}>{i.scenario}</Table.Td><Table.Td w={50}>p = {i.p}</Table.Td>
+                    <Table.Tr key={`${i.scenario}-${i.p}`}><Table.Td w={300}>{scenarioText(i.scenario, data, i.description)}</Table.Td><Table.Td w={50}>p = {i.p}</Table.Td>
                       <Table.Td><Badge size="xs" color="gray" mr={6}>infeasible</Badge>{i.cause}</Table.Td></Table.Tr>
                   ))}
                 </Table.Tbody>
@@ -191,8 +214,15 @@ export function ScenariosPage({ goTo, openResults }: Props) {
           </Stack>
         )}
         <Group mt="sm" align="flex-end">
-          <NumberInput size="xs" w={150} label="Time limit per solve (s)" min={1} value={timeLimit}
+          <NumberInput size="xs" w={170} label={<Group gap={4} wrap="nowrap">Time limit per solve (s)<HelpButton title="Time limit per solve" help={{
+                         what: "Longest time the solver (HiGHS) may spend on one solve, in seconds.",
+                         used: "A solve that reaches the limit returns its best solution with the remaining gap; its status is not optimal." }} /></Group>} min={1} value={timeLimit}
                        onChange={(v) => setTimeLimit(Number(v) || 600)} />
+          <Checkbox size="xs" mb={6} checked={secondBest} onChange={(e) => setSecondBest(e.currentTarget.checked)}
+                    label={<Group gap={4} wrap="nowrap">Also find the second-best layout<HelpButton title="Second-best layout" help={{
+                      what: "After each optimal solve, solve once more with the optimal layout (its open sites with their sizes) excluded, and report the best other layout and how much more it costs per year.",
+                      used: "Shows how robust the choice of sites is: a small difference means another layout is almost as good. Doubles the number of solves.",
+                      formula: "Σ x_is over the optimal (i, s) ≤ p − 1" }} /></Group>} />
           <Button onClick={start} disabled={!plan || dirty.size > 0 || state === "running"} loading={state === "running"}>Run</Button>
           {state === "running" && <Button variant="default" color="red" onClick={cancel}>Stop</Button>}
           {run && state !== "running" && state !== "idle" && done.length > 0 &&
@@ -204,7 +234,7 @@ export function ScenariosPage({ goTo, openResults }: Props) {
         <Card withBorder padding="sm">
           <Group justify="space-between" mb={4}>
             <Text size="sm" fw={500}>{state === "running" ? `Solving ${current}` : state === "done" ? "Finished" : state === "cancelled" ? "Stopped" : "Error"}</Text>
-            <Text size="xs" c="dimmed">{done.length} / {total}{eta !== null ? ` · about ${Math.ceil(eta)} s left` : ""}</Text>
+            <Text size="xs" c="dimmed">{done.length} of {total} solves{eta !== null ? `, about ${Math.ceil(eta)} s left` : ""}</Text>
           </Group>
           <Progress value={total ? (100 * done.length) / total : 0} animated={state === "running"} />
           {runError && <Alert color="red" mt="xs">{runError}</Alert>}
@@ -215,9 +245,9 @@ export function ScenariosPage({ goTo, openResults }: Props) {
             <Table.Tbody>
               {[...done].reverse().slice(0, 12).map((r) => (
                 <Table.Tr key={`${r.scenario}-${r.p}`}>
-                  <Table.Td>{r.scenario}</Table.Td><Table.Td>{r.p}</Table.Td>
+                  <Table.Td>{scenarioText(r.scenario, data, r.description)}</Table.Td><Table.Td>{r.p}</Table.Td>
                   <Table.Td><Badge size="xs" color={r.status === "optimal" ? "green" : r.status === "infeasible" ? "gray" : "yellow"}>{r.status}</Badge></Table.Td>
-                  <Table.Td ta="right">{fmt(r.total_eur)}</Table.Td><Table.Td>{r.open_sites || r.cause}</Table.Td>
+                  <Table.Td ta="right">{fmt(r.total_eur)}</Table.Td><Table.Td>{r.open_sites ? layoutText(r.open_sites, data) : r.cause}</Table.Td>
                   <Table.Td ta="right">{fmt(r.seconds, 2)}</Table.Td>
                 </Table.Tr>
               ))}
@@ -225,7 +255,9 @@ export function ScenariosPage({ goTo, openResults }: Props) {
           </Table>
         </Card>
       )}
-      <ChecksBox prefixes={["scenarios.", "schema.scenarios", "empty.scenarios", "config.p", "capacity."]} />
+      <ChecksBox prefixes={["scenarios.", "schema.scenarios", "empty.scenarios", "config.p", "capacity."]} help={{
+        what: "Checks of the saved case for the run: scenarios file, recognised parameters, the values of p, and whether the demand fits the capacity.",
+        used: "An error stops the run; a warning or info is shown but the run goes on." }} />
     </Stack>
   );
 }

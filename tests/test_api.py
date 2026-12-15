@@ -70,6 +70,16 @@ def test_health_and_examples(client):
     assert "frontend" in client.get("/").text or "<html" in client.get("/").text.lower()
 
 
+def test_unchanged_copy_of_example(client):
+    assert client.get("/api/examples/toy/copy").json() == {"name": None}
+    client.post("/api/cases", json={"name": "t1", "example": "toy"}).raise_for_status()
+    assert client.get("/api/examples/toy/copy").json() == {"name": "t1"}
+    cfg = client.get("/api/cases/t1").json()["config"]
+    client.put("/api/cases/t1/config", json={**cfg, "p": 2}).raise_for_status()      # changed: no longer a copy
+    assert client.get("/api/examples/toy/copy").json() == {"name": None}
+    assert client.get("/api/examples/nope/copy").status_code == 404
+
+
 def test_create_from_example_and_read(client):
     r = client.post("/api/cases", json={"name": "g1", "example": "greece"})
     assert r.status_code == 201

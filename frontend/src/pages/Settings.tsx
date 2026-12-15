@@ -1,7 +1,8 @@
-import { Accordion, Anchor, Button, Card, Collapse, Group, NumberInput, Radio, SegmentedControl, Select, SimpleGrid,
-         Stack, Switch, Text, TextInput, Title, Tooltip } from "@mantine/core";
+import { Accordion, Anchor, Button, Card, Collapse, Group, NumberInput, Radio, Select, SimpleGrid,
+         Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { useState, type ReactNode } from "react";
 import { basemap, DEFAULT_ATTRIBUTION, DEFAULT_TILES, setBasemap } from "../components/MapView";
+import { CONFIG_HELP, HelpButton } from "../components/Help";
 import { ScalarSensitivity } from "../components/Sensitivity";
 import { useCase } from "../state";
 
@@ -12,8 +13,9 @@ interface FieldProps {
   label: string;
   symbol?: string;
   unit?: string;
-  help: string;
-  scale?: number;            // shown = stored x scale
+  help?: string;
+  scale?: number;
+  step?: number;            // shown = stored x scale
   min?: number;
   max?: number;
   decimals?: number;
@@ -26,7 +28,7 @@ function num(v: unknown): number | null {
 }
 
 /** One single value of config.yaml: number, unit, help, source note and sensitivity (UI-F1, section E). */
-function Field({ k, label, symbol, unit, help, scale = 1, min, max, decimals = 6, sensitivity = true, children }: FieldProps) {
+function Field({ k, label, symbol, unit, help, scale = 1, min, max, step = 1, decimals = 6, sensitivity = true, children }: FieldProps) {
   const { data, setConfig, setNote } = useCase();
   const cfg = data!.config;
   const notes = (cfg.notes as Record<string, string> | null) ?? {};
@@ -36,14 +38,15 @@ function Field({ k, label, symbol, unit, help, scale = 1, min, max, decimals = 6
     <Card withBorder padding="sm">
       <Stack gap={6}>
         <Group justify="space-between" wrap="nowrap">
-          <Tooltip label={help} multiline w={320} withArrow>
-            <Text size="sm" fw={500} style={{ cursor: "help" }}>{label}{symbol ? <Text span c="dimmed"> ({symbol})</Text> : null}</Text>
-          </Tooltip>
+          <Group gap={6} wrap="nowrap">
+            <Text size="sm" fw={500}>{label}{symbol ? <Text span c="dimmed"> ({symbol})</Text> : null}</Text>
+            <HelpButton title={`${label}${symbol ? ` (${symbol})` : ""}`} help={CONFIG_HELP[k] ?? help ?? ""} />
+          </Group>
           <Anchor size="xs" onClick={() => setNoteOpen((o) => !o)}>{notes[k] ? "source ✓" : "source / note"}</Anchor>
         </Group>
         {children ?? (
-          <NumberInput value={value === null ? "" : value * scale} min={min} max={max} decimalScale={decimals}
-                       rightSection={<Text size="xs" c="dimmed" pr={6}>{unit}</Text>} rightSectionWidth={unit ? Math.max(40, unit.length * 7) : undefined}
+          <NumberInput value={value === null ? "" : value * scale} min={min} max={max} step={step} decimalScale={decimals}
+                       clampBehavior="strict" suffix={unit ? ` ${unit}` : undefined}
                        placeholder="enter a value"
                        onChange={(v) => setConfig({ [k]: v === "" ? null : Number(v) / scale })} />
         )}
@@ -61,7 +64,6 @@ function PField() {
   const { data, setConfig } = useCase();
   const raw = data!.config.p;
   const list = Array.isArray(raw) ? raw.map(Number) : raw === null || raw === undefined ? [] : [Number(raw)];
-  const [mode, setMode] = useState<"range" | "list">("range");
   const lo = list.length ? Math.min(...list) : null;
   const hi = list.length ? Math.max(...list) : null;
   const setRange = (a: number | null, b: number | null) => {
@@ -70,17 +72,10 @@ function PField() {
   };
   return (
     <Stack gap={6}>
-      <SegmentedControl size="xs" value={mode} onChange={(v) => setMode(v as "range" | "list")}
-                        data={[{ label: "Range", value: "range" }, { label: "List", value: "list" }]} />
-      {mode === "range" ? (
-        <Group grow>
-          <NumberInput label="from" min={1} value={lo ?? ""} onChange={(v) => setRange(v === "" ? null : Number(v), hi)} />
-          <NumberInput label="to" min={1} value={hi ?? ""} onChange={(v) => setRange(lo, v === "" ? null : Number(v))} />
-        </Group>
-      ) : (
-        <TextInput placeholder="e.g. 2, 3, 5" defaultValue={list.join(", ")}
-                   onBlur={(e) => setConfig({ p: e.currentTarget.value.split(/[,\s;]+/).filter(Boolean).map(Number).filter(Number.isInteger) })} />
-      )}
+      <Group grow>
+        <NumberInput label="from" min={1} step={1} allowDecimal={false} value={lo ?? ""} onChange={(v) => setRange(v === "" ? null : Number(v), hi)} />
+        <NumberInput label="to" min={1} step={1} allowDecimal={false} value={hi ?? ""} onChange={(v) => setRange(lo, v === "" ? null : Number(v))} />
+      </Group>
       <Text size="xs" c="dimmed">Solved for p = {list.join(", ") || "—"} (each p separately, exactly p facilities)</Text>
     </Stack>
   );
@@ -154,9 +149,9 @@ export function SettingsPage() {
           <Accordion.Control>Facilities</Accordion.Control>
           <Accordion.Panel>
             <SimpleGrid cols={{ base: 1, md: 2 }}>
-              <Field k="utilization" label="Capacity utilization" symbol="u" help="Share of nominal capacity that can be used (0 < u ≤ 1)." min={0} max={1} />
-              <Field k="rent_eur_m2_month" label="Rent, default for sites" symbol="ρ" unit={`${unitMoney}/m²/month`} help="Used where a site has no rent of its own." min={0} />
-              <Field k="discount_rate" label="Discount rate" symbol="r" unit="%" scale={100} help="Annualizes investment with the capital recovery factor. Shown in %, stored as a decimal." min={0} max={20} />
+              <Field step={0.01} k="utilization" label="Capacity utilization" symbol="u" help="Share of nominal capacity that can be used (0 ≤ u ≤ 1)." min={0} max={1} decimals={2} />
+              <Field step={0.5} k="rent_eur_m2_month" label="Rent, default for sites" symbol="ρ" unit={`${unitMoney}/m²/month`} help="Used where a site has no rent of its own." min={0} />
+              <Field step={0.5} k="discount_rate" label="Discount rate" symbol="r" unit="%" scale={100} help="Annualizes investment with the capital recovery factor. Shown in %, stored as a decimal." min={0} max={20} />
               <Field k="budget_eur" label="Investment limit" symbol="B" help="Optional limit on total investment (constraint 9)." sensitivity>
                 <BudgetField />
               </Field>
@@ -167,10 +162,10 @@ export function SettingsPage() {
           <Accordion.Control>Vehicle</Accordion.Control>
           <Accordion.Panel>
             <SimpleGrid cols={{ base: 1, md: 2 }}>
-              <Field k="payload_t" label="Payload per trip" symbol="Q" unit="t" help="Load used to count trips: T = ⌈W / Q⌉." min={0} />
-              <Field k="payload_max_t" label="Maximum net payload" symbol="Qmax" unit="t" help="Payload at which fuel use equals the full-load value." min={0} />
-              <Field k="fuel_empty_l_100km" label="Fuel use, empty" symbol="gE" unit="l/100 km" help="Consumption of the empty truck." min={0} />
-              <Field k="fuel_full_l_100km" label="Fuel use, full" symbol="gL" unit="l/100 km" help="Consumption at maximum payload." min={0} />
+              <Field step={0.1} k="payload_t" label="Payload per trip" symbol="Q" unit="t" help="Load used to count trips: T = ⌈W / Q⌉." min={0} />
+              <Field step={0.1} k="payload_max_t" label="Maximum net payload" symbol="Qmax" unit="t" help="Payload at which fuel use equals the full-load value." min={0} />
+              <Field step={0.1} k="fuel_empty_l_100km" label="Fuel use, empty" symbol="gE" unit="l/100 km" help="Consumption of the empty truck." min={0} />
+              <Field step={0.1} k="fuel_full_l_100km" label="Fuel use, full" symbol="gL" unit="l/100 km" help="Consumption at maximum payload." min={0} />
             </SimpleGrid>
           </Accordion.Panel>
         </Accordion.Item>
@@ -178,17 +173,17 @@ export function SettingsPage() {
           <Accordion.Control>Costs</Accordion.Control>
           <Accordion.Panel>
             <SimpleGrid cols={{ base: 1, md: 3 }}>
-              <Field k="diesel_eur_l" label="Diesel price" symbol="CD" unit={`${unitMoney}/l`} help="Without taxes that are refunded." min={0} />
-              <Field k="co2_kg_per_l" label="CO₂ per litre diesel" symbol="eD" unit="kg/l" help="About 2.64 kg CO₂ per litre." min={0} />
-              <Field k="co2_eur_t" label="CO₂ price" symbol="cCO2" unit={`${unitMoney}/t`} help="0 = no CO₂ cost." min={0} />
+              <Field step={0.01} k="diesel_eur_l" label="Diesel price" symbol="CD" unit={`${unitMoney}/l`} help="Without taxes that are refunded." min={0} />
+              <Field step={0.01} k="co2_kg_per_l" label="CO₂ per litre diesel" symbol="eD" unit="kg/l" help="About 2.64 kg CO₂ per litre." min={0} />
+              <Field step={1} k="co2_eur_t" label="CO₂ price" symbol="cCO2" unit={`${unitMoney}/t`} help="0 = no CO₂ cost." min={0} />
             </SimpleGrid>
           </Accordion.Panel>
         </Accordion.Item>
-        <Accordion.Item value="results">
-          <Accordion.Control>Results</Accordion.Control>
+        <Accordion.Item value="reporting">
+          <Accordion.Control>Reporting</Accordion.Control>
           <Accordion.Panel>
             <SimpleGrid cols={{ base: 1, md: 3 }}>
-              <Field k="recovery_rate" label="Recovery rate (optional)" symbol="η" unit="%" scale={100} help="Only for reporting recovered tonnes." min={0} max={100} sensitivity={false} />
+              <Field step={0.5} k="recovery_rate" label="Recovery rate (optional)" symbol="η" unit="%" scale={100} help="Only for reporting recovered tonnes." min={0} max={100} sensitivity={false} />
             </SimpleGrid>
           </Accordion.Panel>
         </Accordion.Item>

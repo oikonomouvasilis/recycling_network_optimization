@@ -25,5 +25,3 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Frontend build output (built in CI for releases)
-src/recycling_network_optimization/api/static/

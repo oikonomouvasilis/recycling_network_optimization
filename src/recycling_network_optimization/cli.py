@@ -37,7 +37,7 @@ def cmd_run(args) -> int:
         print(rep.to_markdown())
         print("\nThe case is not valid; nothing was solved.", file=sys.stderr)
         return 1
-    opts = SolverOptions(time_limit=args.time_limit, threads=args.threads, seed=args.seed)
+    opts = SolverOptions(time_limit=args.time_limit, threads=args.threads, seed=args.seed, second_best=args.second_best)
     header = f"{'scenario':<10} {'p':>2}  {'status':<11} {'total EUR/yr':>14} {'investment EUR':>15}  open sites"
 
     def show(e: dict) -> None:
@@ -49,7 +49,11 @@ def cmd_run(args) -> int:
             total = f"{r['total_eur']:,.0f}" if r["total_eur"] is not None else "-"
             inv = f"{r['investment_eur']:,.0f}" if r["investment_eur"] is not None else "-"
             print(f"{r['scenario']:<10} {r['p']:>2}  {r['status']:<11} {total:>14} {inv:>15}  "
-                  f"{r['open_sites'] or r['cause']}")
+                  f"{r['open_sites'] or r['cause']}"
+                  + ("  [CHECK FAILED: see solution.json]" if r.get("verified") is False else ""))
+            if r.get("second_total_eur") is not None:
+                print(f"{'':<10} {'':>2}  {'2nd best':<11} {r['second_total_eur']:>14,.0f} "
+                      f"{'+' + format(r['second_diff_pct'], '.2f') + '%':>15}  {r['second_open_sites']}")
 
     batch = run_batch(case, args.scenarios, args.p, _budget(args.budget), opts, args.out, show)
     print(f"\nSummary: {batch.summary}")
@@ -74,6 +78,20 @@ def cmd_ui(args) -> int:
     return 0
 
 
+def cmd_routes(args: argparse.Namespace) -> int:
+    from .routes import PUBLIC_SERVER, fetch_routes
+
+    def show(done: int, total: int, failed: int) -> None:
+        if done % 25 == 0 or done == total:
+            print(f"{done}/{total} routes{f', {failed} failed' if failed else ''}", flush=True)
+
+    print("Sending the coordinates of nodes, sites and ports to the OSRM server. Route data © OpenStreetMap contributors (ODbL).")
+    res = fetch_routes(args.case, server=args.server or PUBLIC_SERVER, pause=args.pause, progress=show)
+    print(f"{res['lines']} lines written to {args.case / 'routes.geojson'}"
+          + (f"; {res['failed']} routes failed (run again to retry)" if res["failed"] else ""))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="rno", description="Capacitated location of recycling sorting centres.")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -92,7 +110,15 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--time-limit", type=float, default=600.0)
     r.add_argument("--threads", type=int, default=1)
     r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--second-best", action="store_true",
+                   help="also find the best layout other than the optimal one (one more solve per p)")
     r.set_defaults(func=cmd_run)
+
+    g = sub.add_parser("routes", help="road geometry of the pairs from an OSRM server, for the maps (routes.geojson)")
+    g.add_argument("--case", required=True, type=Path)
+    g.add_argument("--server", default=None, help="OSRM server (default: the public demo server)")
+    g.add_argument("--pause", type=float, default=1.0, help="seconds between requests (public server: at least 1)")
+    g.set_defaults(func=cmd_routes)
 
     u = sub.add_parser("ui", help="start the local application in the browser")
     u.add_argument("--workspace", type=Path, default=Path.home() / "rno-workspace",

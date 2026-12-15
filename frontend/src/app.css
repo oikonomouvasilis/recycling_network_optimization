@@ -1,2 +1,33 @@
 .cell-bad { background: #ffe3e3; }
 .cell-empty { background: #fff4e6; }
+
+/* tables: horizontal scroll bar above the header */
+.hscroll-top .ag-root { display: flex; flex-direction: column; }
+.hscroll-top .ag-body-horizontal-scroll { order: -1; }
+
+/* map labels keep their line breaks */
+.maplibregl-popup-content { white-space: pre-line; font-size: 12px; }
+
+/* empty cell that takes a default value */
+.cell-default { color: #868e96; font-style: italic; }
+
+/* steps of the case: one bar, a segment per step coloured by its state */
+.stepbar { margin: 0 0 12px; }
+.stepbar-count { color: var(--mantine-color-gray-7); margin-bottom: 6px; }
+.stepbar ol { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; list-style: none; margin: 0; padding: 0; }
+.stepbar li button { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 8px 8px 7px; min-height: 44px;
+  background: var(--step-bg); color: var(--step-ink); border-bottom: 4px solid var(--step-bar); }
+.stepbar li button:hover { filter: brightness(0.96); }
+.stepbar li button:focus-visible { outline: 2px solid var(--mantine-color-blue-6); outline-offset: 2px; }
+.stepbar li[data-current] button { background: var(--step-bar); color: #fff; }
+.stepbar-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.stepbar-label { font-size: 13px; line-height: 1.2; }
+.stepbar li[data-state="done"]     { --step-bg: #e6f4ea; --step-ink: #1b4d2b; --step-bar: #2f7d47; }
+.stepbar li[data-state="warning"]  { --step-bg: #fff4db; --step-ink: #5c4300; --step-bar: #b7791f; }
+.stepbar li[data-state="error"]    { --step-bg: #fde8e8; --step-ink: #7a1d1d; --step-bar: #c53030; }
+.stepbar li[data-state="todo"]     { --step-bg: #f1f3f5; --step-ink: #495057; --step-bar: #adb5bd; }
+.stepbar li[data-state="optional"] { --step-bg: #f1f3f5; --step-ink: #495057; --step-bar: #868e96; }
+@media (max-width: 1100px) { .stepbar-label { display: none; } .stepbar li button { justify-content: center; } }
+
+/* guide at the top of each page */
+.guide { background: #eef3f8; padding: 10px 12px 12px; margin-bottom: 14px; max-width: 980px; }

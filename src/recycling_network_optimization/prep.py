@@ -102,16 +102,22 @@ def size_table(sizes: pd.DataFrame, rent_eur_m2_month: float) -> pd.DataFrame:
 
 
 def prepare(case: Case) -> Prepared:
+    """Every cost the solver needs, computed once per case (or scenario) before the MILP.
+
+    The solver itself only sees two tables: the fixed cost C^f_is of every active site i and size s,
+    and the assignment cost C^A_ij of every allowed pair (node j, site i). Everything is converted to
+    base-year prices here, so the model has no knowledge of years, fuels or fares.
+    """
     cfg = case.config
-    idx = case.index()
-    r = float(cfg["discount_rate"])
+    idx = case.index()      # price index: amount * index(base year) / index(price year)
 
     # Sizes and fixed cost (P1) --------------------------------------------------
+    # investment annuity (CRF per component) + operation per size; the rent depends on the site
     out_sizes = size_costs(case)
 
     sites = case.active_sites().set_index("site_id")
     rho = sites["rent_eur_m2_month"].astype(float)
-    if cfg.get("rent_eur_m2_month") is not None:
+    if cfg.get("rent_eur_m2_month") is not None:          # a site without its own rent takes the default
         rho = rho.fillna(float(cfg["rent_eur_m2_month"]))
     fixed = pd.DataFrame(
         {s: out_sizes.at[s, "annual_capex_eur"] + out_sizes.at[s, "opex_eur"]
@@ -126,8 +132,10 @@ def prepare(case: Case) -> Prepared:
     T = W.map(lambda w: trips(w, Q))
 
     # Pairs (P3, P4) -----------------------------------------------------------------
+    # only pairs listed in the road table exist: a pair that is not listed cannot be assigned
     road = case.road[case.road["site_id"].isin(sites.index) & case.road["node_id"].isin(W.index)].copy()
     road["tau"] = idx.to_base(road["toll_eur_oneway"], road["price_year"])
+    # f_ij: sum of the one-way truck fares of the sea legs of the pair (0 without a ship)
     fare = pd.Series(0.0, index=pd.MultiIndex.from_frame(road[["node_id", "site_id"]]))
     if case.sea_paths is not None and case.sea_legs is not None and len(case.sea_paths):
         legs = case.sea_legs.set_index("leg_id")
@@ -137,6 +145,7 @@ def prepare(case: Case) -> Prepared:
         f = P.groupby(["node_id", "site_id"])["fare"].sum()
         fare = f.reindex(fare.index).fillna(0.0)
     road["f"] = fare.to_numpy()
+    # "sea" marks pairs that use a ship: listed in sea_paths (a fare of 0 still counts as a ship)
     road["sea"] = (road["f"] > 0).astype(int)
     if case.sea_paths is not None and len(case.sea_paths):
         with_legs = set(zip(case.sea_paths["node_id"], case.sea_paths["site_id"]))
@@ -147,7 +156,9 @@ def prepare(case: Case) -> Prepared:
     road["W_t"] = road["node_id"].map(W)
     road["T_trips"] = road["node_id"].map(T).astype(int)
     road["d_km"] = road["distance_km"].astype(float)
+    # P3: empty-truck litres for every trip both ways + extra litres for the load carried one way
     road["L_litres"] = road["d_km"] / 100.0 * (2.0 * road["T_trips"] * gE + (gL - gE) * road["W_t"] / Qmax)
+    # P4: tolls and fares on every trip both ways + fuel and CO2 of all litres
     road["tolls_fares_eur"] = 2.0 * road["T_trips"] * (road["tau"] + road["f"])
     road["fuel_co2_eur"] = road["L_litres"] * (CD + eD * cCO2 / 1000.0)
     road["CA_eur"] = road["tolls_fares_eur"] + road["fuel_co2_eur"]

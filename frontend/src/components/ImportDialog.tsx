@@ -74,7 +74,7 @@ export function ImportDialog({ table, opened, onClose, asScenario = false, onSce
         )}
         {preview && (
           <>
-            <Text size="sm" c="dimmed">{preview.n_rows} rows · decimal mark “{preview.decimal}”</Text>
+            <Text size="sm" c="dimmed">{preview.n_rows} rows, decimal mark “{preview.decimal}”</Text>
             <Table withTableBorder striped>
               <Table.Thead><Table.Tr><Table.Th>Field</Table.Th><Table.Th>Column in your file</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>

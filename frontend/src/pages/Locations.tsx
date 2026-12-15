@@ -4,7 +4,8 @@ import { DataTable } from "../components/DataTable";
 import { MapView, type Layer } from "../components/MapView";
 import { TableSensitivity } from "../components/Sensitivity";
 import { useCase } from "../state";
-import { COLUMNS, type Row } from "../types";
+import { HelpButton, HelpTitle } from "../components/Help";
+import type { Row } from "../types";
 
 const n = (v: unknown) => (v === null || v === "" || v === undefined ? NaN : Number(v));
 const fmt = (v: number, d = 0) => (Number.isFinite(v) ? v.toLocaleString("en", { maximumFractionDigits: d }) : "—");
@@ -22,11 +23,6 @@ export function LocationsPage({ layer }: { layer: Layer }) {
     setTable(l, src.map((r, j) => (j === k ? { ...r, lat, lon } : r)));
   }, [nodes, sites, setTable]);
 
-  const onAdd = useCallback((l: Layer, lat: number, lon: number) => {
-    const src = l === "nodes" ? nodes : sites;
-    const blank: Row = Object.fromEntries(COLUMNS[l].map((c) => [c, null]));
-    setTable(l, [...src, { ...blank, lat, lon, ...(l === "sites" ? { active: 1 } : {}) }]);
-  }, [nodes, sites, setTable]);
 
   if (!data) return null;
 
@@ -44,16 +40,28 @@ export function LocationsPage({ layer }: { layer: Layer }) {
       <Text size="sm" c="dimmed">
         {layer === "nodes"
           ? "Collection points with annual demand. Coordinates in decimal degrees (WGS84). An empty id is filled in on saving."
-          : "Places where a facility can open. Empty rent = the default rent of Settings. Set active = 0 to leave a site out without deleting it."}
+          : "Places where a facility can open. An empty rent takes the default rent of Settings (shown in grey). Untick active to leave a site out of the model and the map without deleting it."}
       </Text>
       <Grid>
         <Grid.Col span={{ base: 12, lg: 6 }}>
+          <HelpTitle title={layer === "nodes" ? "Table of demand nodes" : "Table of candidate sites"} help={{
+            what: layer === "nodes" ? "One row per collection point: id, name, region, coordinates and annual demand."
+                                    : "One row per place where a facility can open: id, name, coordinates, own rent and active flag.",
+            used: "Saved as " + (layer === "nodes" ? "nodes.csv" : "sites.csv") + " of the case. Type, paste from a spreadsheet, or import a file (download the template for the columns)." }} />
           <DataTable table={layer} height={520}
-                     columnLabels={{ demand_t: "demand_t (t/year)", rent_eur_m2_month: "rent (/m²/month)", active: "active (1/0)" }} />
+                     columnLabels={{ demand_t: "demand_t (t/year)", rent_eur_m2_month: "rent (/m²/month)", active: "active" }}
+                     placeholders={Number.isFinite(baseRent) ? { rent_eur_m2_month: `${fmt(baseRent, 2)} (Settings)` } : undefined} />
         </Grid.Col>
         <Grid.Col span={{ base: 12, lg: 6 }}>
-          <MapView nodes={nodes} sites={sites} editable={layer} onMove={onMove} onAdd={onAdd} />
+          <HelpTitle title="Map" help={{
+            what: "Bins = demand nodes (area ~ annual demand, colour = region). Factories = active candidate sites; inactive sites are not shown. Tick or untick regions, single points or sites under the map to show or hide them (display only).",
+            used: (layer === "nodes" ? "Drag a bin to correct its coordinates; the table follows. "
+                                     : "Factories stay at the coordinates of the table and cannot be moved on the map; change them in the table. ")
+                  + "Hover for details. The map does not change costs: distances come from the Road network." }} />
+          <MapView nodes={nodes} sites={sites} editable={layer === "nodes" ? "nodes" : null} onMove={onMove} />
           <Group gap="xl" mt="xs">
+            <HelpButton title="Summary" help={{ what: layer === "nodes" ? "Count of nodes, total annual demand and the largest node." : "Count of sites, active sites, sites with own rent, and the largest p against the active sites.",
+                                                used: layer === "nodes" ? "Total demand is checked against p × u × max K before solving (constraint 7)." : "The largest p may not exceed the number of active sites." }} />
             {layer === "nodes" ? (
               <>
                 <Text size="sm">{rows.length} nodes</Text>

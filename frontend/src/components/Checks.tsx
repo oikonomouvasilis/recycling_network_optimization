@@ -1,8 +1,9 @@
+import { HelpTitle, type HelpText } from "./Help";
 import { Badge, Card, Group, Stack, Text } from "@mantine/core";
 import { useCase } from "../state";
 
 /** Checks of the saved case whose id starts with one of `prefixes` (problems first). */
-export function ChecksBox({ prefixes, title = "Checks (saved case)" }: { prefixes: string[]; title?: string }) {
+export function ChecksBox({ prefixes, title = "Checks (saved case)", help }: { prefixes: string[]; title?: string; help?: HelpText }) {
   const { validation, dirty } = useCase();
   const list = (validation?.checks ?? []).filter((c) => prefixes.some((p) => c.id.startsWith(p)));
   if (!list.length) return null;
@@ -10,7 +11,7 @@ export function ChecksBox({ prefixes, title = "Checks (saved case)" }: { prefixe
   return (
     <Card withBorder padding="sm">
       <Group justify="space-between" mb={4}>
-        <Text size="sm" fw={500}>{title}</Text>
+        {help ? <HelpTitle title={title} help={help} /> : <Text size="sm" fw={500}>{title}</Text>}
         {dirty.size > 0 && <Text size="xs" c="orange">unsaved changes: save to check them</Text>}
       </Group>
       <Stack gap={2}>

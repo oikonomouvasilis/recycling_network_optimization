@@ -22,7 +22,9 @@ import yaml
 
 from .. import __version__
 from ..examples import example_path
-from ..io import COLUMNS, CaseError, _typed, CONFIG_OPTIONAL_DEFAULTS, CONFIG_REQUIRED, OPTIONAL_TABLES, REQUIRED_TABLES, Case, load_case
+from ..io import (
+    COLUMNS, CONFIG_OPTIONAL_DEFAULTS, CONFIG_REQUIRED, OPTIONAL_TABLES, REQUIRED_TABLES, Case, CaseError, _typed, load_case,
+)
 from ..model import SolverOptions
 from ..runner import resolve_scenarios, run_batch
 
@@ -119,6 +121,20 @@ class Workspace:
         for t in REQUIRED_TABLES:
             pd.DataFrame(columns=COLUMNS[t]).to_csv(d / f"{t}.csv", index=False, lineterminator="\n")
         return d
+
+    def unchanged_copy(self, example: str) -> str | None:
+        """Name of a case whose files are byte for byte those of the example, or None."""
+        try:
+            src = example_path(example)
+        except KeyError as exc:
+            raise WorkspaceError(str(exc), 404) from None
+        files = sorted(p.name for p in src.iterdir() if p.is_file())
+        for c in self.list_cases():
+            d = self.cases_dir / c["name"]
+            if sorted(p.name for p in d.iterdir() if p.is_file()) == files and \
+                    all((d / f).read_bytes() == (src / f).read_bytes() for f in files):
+                return c["name"]
+        return None
 
     def load(self, name: str) -> Case:
         return load_case(self.case_dir(name))
@@ -242,14 +258,14 @@ class RunManager:
         return next((r for r in self.runs.values() if r.status in ("queued", "running")), None)
 
     def start(self, case_name: str, scenarios="base", ps=None, budget="config",
-              time_limit: float = 600.0) -> Run:
+              time_limit: float = 600.0, second_best: bool = False) -> Run:
         case = self.ws.load(case_name)              # fails early if the case cannot be read
         resolve_scenarios(scenarios, case)          # and if a scenario is unknown
         with self.lock:
             if self.active():
                 raise WorkspaceError("another run is in progress", 409)
             run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
-            params = {"scenarios": scenarios, "p": ps, "budget": budget, "time_limit": time_limit}
+            params = {"scenarios": scenarios, "p": ps, "budget": budget, "time_limit": time_limit, "second_best": second_best}
             run = Run(id=run_id, case=case_name, params=params)
             self.runs[run_id] = run
         out = self.ws.runs_dir / run_id
@@ -260,7 +276,7 @@ class RunManager:
             run.status = "running"
             self._write_meta(run)
             try:
-                batch = run_batch(case, scenarios, ps, budget, SolverOptions(time_limit=time_limit), out,
+                batch = run_batch(case, scenarios, ps, budget, SolverOptions(time_limit=time_limit, second_best=second_best), out,
                                   run.events.append, run.cancel)
                 run.status = "cancelled" if batch.cancelled else "done"
                 self._write_meta(run, batch.summary.name if batch.summary else None)

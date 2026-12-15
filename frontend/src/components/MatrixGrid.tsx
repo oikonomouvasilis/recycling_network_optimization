@@ -1,7 +1,7 @@
 import type { ColDef, GridApi } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { useMemo, useRef, type ClipboardEvent } from "react";
-import { parseCell } from "./DataTable";
+import { formatCell, parseCell } from "./DataTable";
 
 export interface Cell { row: string; col: string; value: number | string | null }
 
@@ -29,6 +29,7 @@ export function MatrixGrid({ rowIds, colIds, rowHeader, get, onChange, numeric =
       field: c, headerName: c, editable: true, flex: 1, minWidth: 110,
       type: numeric ? "numericColumn" : undefined,
       valueParser: (p) => parseCell(kind, String(p.newValue ?? "")),
+      valueFormatter: numeric ? (p) => formatCell(kind, p.value) : undefined,
       cellClassRules: { "cell-empty": (p) => p.value == null || p.value === "",
                         "cell-bad": (p) => numeric && p.value != null && p.value !== "" && typeof p.value !== "number" },
     })),

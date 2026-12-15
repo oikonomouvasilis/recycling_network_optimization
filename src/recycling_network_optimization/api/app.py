@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +19,11 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..examples import list_examples
-from ..io import COLUMNS, OPTIONAL_COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate
+from ..io import (
+    COLUMNS, OPTIONAL_COLUMNS, CaseError, _typed, read_matrix, read_table, road_from_matrices, sea_paths_from_matrix, validate,
+)
 from ..prep import prepare, size_costs, size_table
+from ..routes import PUBLIC_SERVER, fetch_routes
 from ..runner import plan_batch
 from ..scenarios import ScenarioError
 from .workspace import Workspace, WorkspaceError, fill_ids, records
@@ -36,6 +40,15 @@ installation yet.</p><p>API documentation: <a href="/docs">/docs</a></p></body><
 class NewCase(BaseModel):
     name: str
     example: str | None = None
+
+
+class OsrmRequest(BaseModel):
+    server: str | None = None          # default: the public demo server
+    pause: float = Field(1.0, ge=0)    # seconds between requests
+
+
+def _osrm_view(job: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in job.items() if k != "cancel"}
 
 
 class TableBody(BaseModel):
@@ -57,6 +70,7 @@ class RunRequest(BaseModel):
     p: list[int] | None = None
     budget: float | str | None = "config"
     time_limit: float = 600.0
+    second_best: bool = False
 
 
 async def _upload_to_temp(upload: UploadFile, folder: Path) -> Path:
@@ -90,6 +104,11 @@ def create_app(workspace: str | Path) -> FastAPI:
     @app.get("/api/examples")
     def examples():
         return list_examples()
+
+    @app.get("/api/examples/{example}/copy")
+    def example_copy(example: str):
+        """A case of the workspace that is still an unchanged copy of the example (to open it instead of copying again)."""
+        return {"name": ws.unchanged_copy(example)}
 
     @app.get("/api/schema")
     def schema():
@@ -273,6 +292,42 @@ def create_app(workspace: str | Path) -> FastAPI:
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return {"routes": {"features": len(data.get("features", []))}}
 
+    # road geometry from OSRM, in a background thread; one job per case
+    osrm_jobs: dict[str, dict[str, Any]] = {}
+
+    @app.post("/api/cases/{name}/routes/osrm", status_code=202)
+    def start_osrm(name: str, body: OsrmRequest):
+        folder = ws.case_dir(name)
+        job = osrm_jobs.get(name)
+        if job and job["state"] == "running":
+            raise WorkspaceError("a route download is already running for this case", 409)
+        job = {"state": "running", "done": 0, "total": 0, "failed": 0, "lines": None, "error": None, "cancel": False}
+        osrm_jobs[name] = job
+
+        def work() -> None:
+            try:
+                res = fetch_routes(folder, server=body.server or PUBLIC_SERVER, pause=body.pause,
+                                   progress=lambda d, t, f: job.update(done=d, total=t, failed=f),
+                                   cancelled=lambda: bool(job["cancel"]))
+                job.update(state="cancelled" if res["cancelled"] else "done", lines=res["lines"])
+            except Exception as exc:  # noqa: BLE001 - reported to the user
+                job.update(state="error", error=str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+        return _osrm_view(job)
+
+    @app.get("/api/cases/{name}/routes/osrm")
+    def osrm_status(name: str):
+        job = osrm_jobs.get(name)
+        return _osrm_view(job) if job else {"state": "idle"}
+
+    @app.delete("/api/cases/{name}/routes/osrm")
+    def cancel_osrm(name: str):
+        job = osrm_jobs.get(name)
+        if job and job["state"] == "running":
+            job["cancel"] = True
+        return _osrm_view(job) if job else {"state": "idle"}
+
     # ------------------------------------------------------------------ runs
     @app.post("/api/runs/plan")
     def run_plan(req: RunRequest):
@@ -290,7 +345,8 @@ def create_app(workspace: str | Path) -> FastAPI:
         if isinstance(body.budget, str) and body.budget != "config":
             raise WorkspaceError("budget must be a number, null or 'config'", 422)
         try:
-            run = ws.runs.start(body.case, body.scenarios, body.p, body.budget, body.time_limit)
+            run = ws.runs.start(body.case, body.scenarios, body.p, body.budget, body.time_limit,
+                                body.second_best)
         except ScenarioError as exc:
             raise WorkspaceError(str(exc), 422) from None
         return run.meta()
