@@ -1,3 +1,5 @@
+// The application shell: the case bar (open / new / example, checks badge, Save), the list of the 9 steps on the left,
+// and the page of the chosen step. Pages edit the case in memory (state.tsx); Save writes it to the workspace.
 import { Alert, AppShell, Badge, Button, Center, Drawer, Group, Modal, NavLink, Select, Stack, Table, Text,
          TextInput, Title } from "@mantine/core";
 import { useEffect, useState } from "react";

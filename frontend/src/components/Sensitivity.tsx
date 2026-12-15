@@ -1,35 +1,14 @@
 import { ActionIcon, Button, Group, NumberInput, SegmentedControl, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useMemo, useState } from "react";
 import { useCase } from "../state";
-import type { Row, TableName } from "../types";
+import type { TableName } from "../types";
 import { downloadTemplate, HelpTitle } from "./Help";
 import { ImportDialog } from "./ImportDialog";
 import { COLUMNS } from "../types";
+import { newId, splitScenarios, variationRows, type Variation } from "../scenarioRows";
 
-/** Scenarios that consist only of rows whose parameter is in `params` (single-parameter variations). */
-function ownScenarios(all: Row[], params: string[]): { own: Row[]; combined: string[] } {
-  const byId = new Map<string, Row[]>();
-  for (const r of all) byId.set(String(r.scenario_id), [...(byId.get(String(r.scenario_id)) ?? []), r]);
-  const own: Row[] = [];
-  const combined: string[] = [];
-  for (const [id, rows] of byId) {
-    const mine = rows.filter((r) => params.includes(String(r.parameter)));
-    if (!mine.length) continue;
-    if (mine.length === rows.length && rows.length === 1) own.push(rows[0]);
-    else combined.push(id);
-  }
-  return { own, combined };
-}
-
-function newId(all: Row[], prefix: string): string {
-  const used = new Set(all.map((r) => String(r.scenario_id)));
-  for (let k = 1; ; k++) {
-    const id = `${prefix}_${k}`;
-    if (!used.has(id)) return id;
-  }
-}
-
-interface Variation { id: string; value: number | string; description: string }
+// Every edit goes through replaceScenarios (state.tsx): it removes the control's own scenarios and adds the
+// rewritten rows; nothing is written to disk until the user presses Save.
 
 interface ScalarProps {
   param: string;          // config key
@@ -41,17 +20,17 @@ interface ScalarProps {
 export function ScalarSensitivity({ param, base, scale = 1 }: ScalarProps) {
   const { data, replaceScenarios } = useCase();
   const all = data?.tables.scenarios ?? [];
-  const { own, combined } = useMemo(() => ownScenarios(all, [param]), [all, param]);
+  // own = single-row scenarios of this value (editable here); combined = scenarios that also change other values
+  const { own: ownIds, combined } = useMemo(() => splitScenarios(all, [param], [param]), [all, param]);
+  const own = all.filter((r) => ownIds.includes(String(r.scenario_id)));
   const [on, setOn] = useState(own.length > 0);
   const [mode, setMode] = useState<"percent" | "value">("value");
   const items: Variation[] = own.map((r) => ({ id: String(r.scenario_id), value: Number(r.value),
                                                description: String(r.description ?? "") }));
 
+  // rewrite the own scenarios; columns not shown here (active, references) are kept from the old rows
   const write = (next: Variation[]) =>
-    replaceScenarios(
-      (r) => own.some((o) => o.scenario_id === r.scenario_id),
-      next.map((v) => ({ scenario_id: v.id, parameter: param, value: v.value, description: v.description })),
-    );
+    replaceScenarios((r) => ownIds.includes(String(r.scenario_id)), variationRows(all, next, [param]));
 
   const add = () => {
     const id = newId(all, param);
@@ -110,11 +89,12 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
   const { data, replaceScenarios } = useCase();
   const all = data?.tables.scenarios ?? [];
   const fileParam = `file:${fileTable}`;
-  const factorRows = useMemo(() => {
-    // scenarios whose first row is a factor in `params` (extra rows written by this control are allowed)
-    const ids = new Set(all.filter((r) => params.includes(String(r.parameter))).map((r) => String(r.scenario_id)));
-    return all.filter((r) => ids.has(String(r.scenario_id)) && params.includes(String(r.parameter)));
-  }, [all, params]);
+  // own factor scenarios: a factor in `params`, plus only the extra rows this control writes itself;
+  // a scenario that also changes something else is "combined" and is left to the Scenarios screen
+  const extraParams = useMemo(() => (extra ? extra(1).map((e) => e.parameter) : []), [extra]);
+  const { own: ownIds, combined } = useMemo(() => splitScenarios(all, params, [...params, ...extraParams]),
+                                            [all, params, extraParams]);
+  const factorRows = all.filter((r) => ownIds.includes(String(r.scenario_id)) && params.includes(String(r.parameter)));
   const fileRows = files ? all.filter((r) => r.parameter === fileParam) : [];
   const [on, setOn] = useState(factorRows.length + fileRows.length > 0);
   const [uploading, setUploading] = useState(false);
@@ -122,16 +102,9 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
     replaceScenarios(() => false, [{ scenario_id: newId(all, `file_${fileTable}`), parameter: fileParam, value: file,
                                      description: `alternative ${fileTable} (${file})` }]);
 
-  const writeFactors = (next: Variation[]) => {
-    const ids = new Set(factorRows.map((r) => String(r.scenario_id)));
-    replaceScenarios(
-      (r) => ids.has(String(r.scenario_id)),
-      next.flatMap((v) => [
-        { scenario_id: v.id, parameter: params[0], value: v.value, description: v.description },
-        ...(extra ? extra(Number(v.value)).map((e) => ({ scenario_id: v.id, ...e, description: v.description })) : []),
-      ]),
-    );
-  };
+  // rewrite only the own factor scenarios; combined scenarios and hidden columns stay as they are
+  const writeFactors = (next: Variation[]) =>
+    replaceScenarios((r) => ownIds.includes(String(r.scenario_id)), variationRows(all, next, params, extra));
   const items: Variation[] = factorRows.map((r) => ({ id: String(r.scenario_id), value: Number(r.value),
                                                       description: String(r.description ?? "") }));
 
@@ -167,6 +140,7 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
                   onClick={() => writeFactors([...items, { id: newId(all, params[0].replace(/[:.]/g, "_")), value: 1.1, description: "" }])}>
             Add factor
           </Button>
+          {combined.length > 0 && <Text size="xs" c="dimmed">Also in combined scenarios (edit them on the Scenarios screen): {combined.join(", ")}</Text>}
           </>}
           {files && <>
           <HelpTitle size="xs" title="Alternative files" help={{
@@ -192,4 +166,3 @@ export function TableSensitivity({ label, params, fileTable, extra, factors = tr
   );
 }
 
-export { newId };

@@ -1,3 +1,4 @@
+// Shapes of the data exchanged with the server: case tables, checks, run plans, runs and solutions.
 export type Row = Record<string, string | number | null>;
 
 export type TableName =

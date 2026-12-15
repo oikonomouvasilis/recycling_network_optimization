@@ -1,3 +1,8 @@
+// Step 5 of 9: Road network (road.csv): one row per allowed node-site pair.
+// - distance d_ij (km) -> litres (P3); one-way toll tau_ij and its price year -> assignment cost (P4)
+// - a pair that is not in the table cannot be assigned: this is how the allowed pairs are defined
+// Pairs can be imported as two node x site matrices (distance, toll). Road geometry (routes.geojson, from OSRM)
+// only draws the maps and is never used by the model.
 import { Alert, Button, Card, FileInput, Grid, Group, Modal, NumberInput, Progress, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";

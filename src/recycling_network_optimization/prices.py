@@ -15,6 +15,8 @@ class PriceIndexError(KeyError):
 
 
 class PriceIndex:
+    """The price index of a case (price_index.csv) and its base year (config base_price_year)."""
+
     def __init__(self, table: pd.DataFrame | None, base_year: int):
         self.base_year = int(base_year)
         self._idx: dict[int, float] = {}
@@ -22,13 +24,14 @@ class PriceIndex:
             self._idx = {int(y): float(v) for y, v in zip(table["year"], table["index"])}
 
     def has(self, year: int) -> bool:
+        """True if amounts of ``year`` can be converted (always for the base year without an index)."""
         year = int(year)
         return year == self.base_year and not self._idx or year in self._idx
 
     def factor(self, year: int) -> float:
         """Multiplier that converts an amount of ``year`` to base-year prices."""
         year = int(year)
-        if year == self.base_year:
+        if year == self.base_year:                          # amounts already in base-year prices
             return 1.0
         try:
             return self._idx[self.base_year] / self._idx[year]

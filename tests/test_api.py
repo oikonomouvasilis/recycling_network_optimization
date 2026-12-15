@@ -337,3 +337,18 @@ def test_solution_workbook_and_stability(client):
     assert set(sheets) == {"open_sites", "assignment", "costs"} and len(sheets["assignment"]) > 0
     base = [r for r in run["rows"] if r["scenario"] == "BASE"]
     assert all(r["same_layout"] and r["changed_assignments"] == 0 for r in base)
+
+
+def test_requests_from_other_sites_refused(client):
+    """A page of another site cannot change a case (cross-site form posts); the app itself and tools can."""
+    client.post("/api/cases", json={"name": "c1", "example": "toy"})
+    csv = io.BytesIO(b"node_id,name,region,lat,lon,demand_t\nN1,a,r,40,22,10\n")
+    files = {"file": ("nodes.csv", csv, "text/csv")}
+    r = client.post("/api/cases/c1/import/nodes", files=files, headers={"Origin": "https://example.org"})
+    assert r.status_code == 403
+    assert len(client.get("/api/cases/c1").json()["tables"]["nodes"]) > 1      # unchanged
+    assert client.get("/api/cases", headers={"Origin": "https://example.org"}).status_code == 200   # reading is allowed
+    for origin in ("http://127.0.0.1:8765", "http://localhost:5173", None):
+        csv.seek(0)
+        headers = {"Origin": origin} if origin else {}
+        assert client.post("/api/cases/c1/import/nodes", files=files, headers=headers).status_code == 200

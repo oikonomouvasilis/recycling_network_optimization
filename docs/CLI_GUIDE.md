@@ -113,3 +113,4 @@ second run sends nothing already fetched. For many cases, run your own OSRM serv
 | 0 | done |
 | 1 | the case has errors (validate, run) |
 | 2 | wrong options or a missing file |
+| 3 | `run`: all solves written, but the independent check of at least one solution failed (see its `solution.json`) |

@@ -1,3 +1,9 @@
+// Steps 2 and 3 of 9: Demand nodes (nodes.csv) and Candidate sites (sites.csv), one page for both layers.
+// - nodes: id, name, region, coordinates and demand W_j (t/year) -> trips (P2), litres (P3), constraints (2), (5), (7)
+// - sites: id, name, coordinates, an optional own rent rho_i and an optional active flag (0 = not a candidate) -> fixed cost C^f_is (P1);
+//   each site opens with at most one size (3)
+// The table is edited on the left, the points are shown on the map on the right. Factors on all demand or all rents
+// are sensitivity scenarios (TableSensitivity).
 import { Card, Grid, Group, Stack, Text, Title } from "@mantine/core";
 import { useCallback, useMemo } from "react";
 import { DataTable } from "../components/DataTable";

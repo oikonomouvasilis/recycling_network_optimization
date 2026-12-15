@@ -1,3 +1,8 @@
+// Step 8 of 9: Scenarios & run.
+// - all scenarios of scenarios.csv together: switch them on or off, label them, combine several into one
+// - run plan: every scenario x p with the infeasibility found before solving (POST /api/runs/plan)
+// - run: one batch in the background on the server; progress arrives as server-sent events and is shown here;
+//   the files go to <workspace>/runs/<run id>/ (one folder per scenario and p, plus the summary)
 import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Card, Checkbox, Group, NumberInput, Progress, Stack, Switch, Table,
          Text, TextInput, Title } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -103,7 +108,22 @@ export function ScenariosPage({ goTo, openResults }: Props) {
         es.close();
       });
     }
+    // the stream is refused (404) when the run is not active in this server session: nothing to follow
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED) { setState((s) => (s === "running" ? "idle" : s)); setCurrent(""); }
+    };
   };
+
+  // Coming back to this screen while a run of this case is going on: follow it again. The event stream
+  // replays every event from the start, so the progress and the finished rows are rebuilt.
+  useEffect(() => {
+    if (!name) return;
+    api.runs().then((rs) => {
+      const r = rs.find((x) => x.case === name && (x.status === "running" || x.status === "queued"));
+      if (r) { setRun(r); setDone([]); setState("running"); listen(r.id); }
+    }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name]);
 
   const start = async () => {
     if (!name) return;

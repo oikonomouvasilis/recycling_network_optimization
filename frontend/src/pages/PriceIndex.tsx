@@ -1,3 +1,5 @@
+// Step 7 of 9: Price index (price_index.csv). Every money amount of the case has a price year; the tool converts it
+// to the base price year with amount * index(base year) / index(price year) (prices.py). Only ratios are used.
 import { Badge, Card, Grid, Group, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useMemo } from "react";
 import { Chart } from "../components/Chart";

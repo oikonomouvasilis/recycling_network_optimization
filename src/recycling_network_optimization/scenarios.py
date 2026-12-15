@@ -36,6 +36,7 @@ def scenario_ids(case: Case, active_only: bool = False) -> list[str]:
 
 
 def describe(case: Case, scenario_id: str) -> str:
+    """Label of a scenario: its descriptions, or 'parameter = value' when it has none."""
     if scenario_id == BASE:
         return "base case"
     rows = case.scenarios[case.scenarios["scenario_id"] == scenario_id]
@@ -47,6 +48,7 @@ def describe(case: Case, scenario_id: str) -> str:
 
 
 def _value(raw) -> object:
+    """Value of a config change as YAML (so '0.85' is a number, '[2, 3]' a list, '' nothing)."""
     if isinstance(raw, str):
         return yaml.safe_load(raw) if raw.strip() else None
     return raw
@@ -54,7 +56,8 @@ def _value(raw) -> object:
 
 def apply_change(case: Case, parameter: str, value) -> None:
     """Apply one change in place."""
-    param = SCENARIO_ALIASES.get(parameter, parameter)
+    param = SCENARIO_ALIASES.get(parameter, parameter)     # e.g. demand_multiplier -> multiplier:nodes.demand_t
+    # factor on a whole numeric column (demand, fares, distances, tolls, capex, opex, rents)
     if param.startswith("multiplier:"):
         table, col = param.split(":", 1)[1].split(".", 1)
         df = getattr(case, table, None)
@@ -63,12 +66,14 @@ def apply_change(case: Case, parameter: str, value) -> None:
         if col not in NUMERIC.get(table, []) or col not in df.columns:
             raise ScenarioError(f"{parameter}: {table}.{col} is not a numeric column")
         df[col] = df[col].astype(float) * float(value)
+    # life N_m of one investment component: changes its CRF in P1
     elif param.startswith("capex_life_years:"):
         comp = param.split(":", 1)[1]
         mask = case.capex["component"] == comp
         if not mask.any():
             raise ScenarioError(f"{parameter}: unknown component {comp}")
         case.capex.loc[mask, "life_years"] = float(value)
+    # a whole table replaced by a file of the case's scenarios/ folder
     elif param.startswith("file:"):
         table = param.split(":", 1)[1]
         if case.path is None:
@@ -77,13 +82,14 @@ def apply_change(case: Case, parameter: str, value) -> None:
         if not path.exists():
             raise ScenarioError(f"{parameter}: file {path} not found")
         setattr(case, table, _typed(table, read_table(path)))
+    # any other parameter is a key of config.yaml (diesel price, payload, discount rate, utilization, ...)
     else:
         case.config[param] = _value(value)
 
 
 def apply_scenario(case: Case, scenario_id: str) -> Case:
     """Return a copy of ``case`` with every change of ``scenario_id`` applied."""
-    out = case.copy()
+    out = case.copy()                                       # the changes never touch the base case
     if scenario_id == BASE:
         return out
     if case.scenarios is None:
@@ -91,6 +97,6 @@ def apply_scenario(case: Case, scenario_id: str) -> Case:
     rows = case.scenarios[case.scenarios["scenario_id"] == scenario_id]
     if rows.empty:
         raise ScenarioError(f"unknown scenario {scenario_id}")
-    for param, value in zip(rows["parameter"], rows["value"]):
+    for param, value in zip(rows["parameter"], rows["value"]):   # rows of one id apply together
         apply_change(out, param, value)
     return out

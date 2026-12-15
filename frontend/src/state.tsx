@@ -1,4 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+// The open case in the browser: its config and tables, the checks of the saved version and the set of unsaved
+// ("dirty") parts. Pages change the case through the setters below; save() writes only the changed parts, then
+// reloads the case and its checks from the server.
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api";
 import type { CaseData, Row, TableName, Validation } from "./types";
 
@@ -56,13 +59,26 @@ export function CaseProvider({ children }: { children: ReactNode }) {
     setValidation(await api.validate(n));
   }, []);
 
-  const open = useCallback((n: string) => guard(() => load(n)), [guard, load]);
+  // Unsaved edits exist only in the browser: ask before another case replaces them,
+  // and let the browser warn before the tab is closed or reloaded.
+  const keepEdits = useCallback(
+    () => dirty.size > 0 && !window.confirm(`The case "${name}" has unsaved changes (${[...dirty].join(", ")}). Discard them?`),
+    [dirty, name],
+  );
+  useEffect(() => {
+    if (!dirty.size) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const open = useCallback((n: string) => (keepEdits() ? Promise.resolve() : guard(() => load(n))), [guard, load, keepEdits]);
   const create = useCallback(
-    (n: string, example?: string) => guard(async () => {
+    (n: string, example?: string) => (keepEdits() ? Promise.resolve() : guard(async () => {
       await api.createCase(n, example);
       await load(n);
-    }),
-    [guard, load],
+    })),
+    [guard, load, keepEdits],
   );
 
   const mark = (key: string) => setDirty((d) => new Set(d).add(key));
@@ -101,13 +117,15 @@ export function CaseProvider({ children }: { children: ReactNode }) {
   const save = useCallback(
     () => guard(async () => {
       if (!name || !data) return;
+      // config first, then each changed table; the server refuses a table whose numbers do not parse, and the
+      // parts not saved yet stay marked as unsaved
       if (dirty.has("config")) await api.saveConfig(name, data.config);
       for (const t of dirty) {
         if (t === "config") continue;
         const rows = data.tables[t as TableName] ?? null;
         await api.saveTable(name, t as TableName, rows);
       }
-      await load(name);
+      await load(name);                       // the saved files and their checks, as the server reads them
     }),
     [guard, load, name, data, dirty],
   );

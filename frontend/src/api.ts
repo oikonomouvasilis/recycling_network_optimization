@@ -1,3 +1,5 @@
+// Calls to the local server (src/recycling_network_optimization/api/app.py), one function per endpoint.
+// A failed call throws an Error with the server's message (its "detail"), which the pages show to the user.
 import type { CaseData, FilePreview, Row, RunBody, RunMeta, RunPlan, SizePreview, Solution, SummaryRow, TableName,
               Validation, OsrmJob } from "./types";
 

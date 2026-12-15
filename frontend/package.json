@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build --emptyOutDir",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "test": "node --test tests/scenarioRows.test.ts"
   },
   "dependencies": {
     "@mantine/core": "^9.9.0",

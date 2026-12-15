@@ -36,10 +36,11 @@ def resolve_scenarios(spec: str | list[str], case: Case) -> list[str]:
 
 
 def _jobs(case: Case, scenarios: str | list[str], ps: list[int] | None) -> list[tuple[str, Case, list[int]]]:
+    """(scenario id, case with the scenario applied, values of p) for every scenario of the batch."""
     jobs = []
     for sc in resolve_scenarios(scenarios, case):
-        sc_case = apply_scenario(case, sc)
-        p_list = ps if ps else sc_case.config["p"]
+        sc_case = apply_scenario(case, sc)                  # a copy: the base case is never changed
+        p_list = ps if ps else sc_case.config["p"]          # p from the command, else from config
         p_list = p_list if isinstance(p_list, (list, tuple)) else [p_list]
         jobs.append((sc, sc_case, [int(p) for p in p_list]))
     return jobs
@@ -75,6 +76,7 @@ def run_batch(case: Case, scenarios: str | list[str] = "base", ps: list[int] | N
     """
     emit = on_event or (lambda e: None)
     opts = options or SolverOptions()
+    # step 1: the scenarios to solve, each applied to its own copy of the case
     jobs = _jobs(case, scenarios, ps)
     ids = [sc for sc, _, _ in jobs]
     total = sum(len(p) for _, _, p in jobs)
@@ -83,6 +85,7 @@ def run_batch(case: Case, scenarios: str | list[str] = "base", ps: list[int] | N
     k = 0
     for sc, sc_case, p_list in jobs:
         desc = describe(case, sc)
+        # step 2: costs P1-P4 once per scenario; every p of the scenario uses the same costs
         prep = prepare(sc_case)
         for p in p_list:
             if cancel is not None and cancel.is_set():
@@ -90,13 +93,16 @@ def run_batch(case: Case, scenarios: str | list[str] = "base", ps: list[int] | N
                 break
             k += 1
             emit({"type": "solve_start", "index": k, "total": total, "scenario": sc, "p": p})
+            # step 3: solve for this p (an infeasible p is a result with its cause, not an error)
             r = solve(prep, p, budget, opts)
+            # step 4: its folder (solution, tables, log, metadata) and its row of the summary
             folder = write_run(r, sc_case, out, sc, desc, opts)
             row = summary_row(r, sc, desc, folder)
             batch.rows.append(row)
             emit({"type": "solve_done", "index": k, "total": total, "row": row})
         if batch.cancelled:
             break
+    # step 5: the summary of the batch, with stability against the base case of the same p
     if batch.rows:
         batch.summary = write_summary(batch.rows, out)
     emit({"type": "cancelled" if batch.cancelled else "done",

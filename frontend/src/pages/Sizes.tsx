@@ -1,3 +1,8 @@
+// Step 4 of 9: Facility sizes (sizes.csv) and their investments (capex.csv).
+// - sizes: capacity K_s -> (5), (7); annual operating cost C^OP_s and floor area A_s -> fixed cost (P1)
+// - capex: amount C^EQ_sm and life N_m of each component -> annuity CRF(r, N_m) * C^EQ_sm (P1); the sum is the
+//   investment of the size, used in the budget (9) and reported with every solution
+// The fixed cost per size is previewed with the server (POST /preview/sizes) from the unsaved screen.
 import { ActionIcon, Alert, Button, Card, Grid, Group, NumberInput, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";

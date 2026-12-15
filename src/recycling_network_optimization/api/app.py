@@ -1,4 +1,13 @@
-"""HTTP API of the local application (FastAPI). Listens on 127.0.0.1 only (see ``rno ui``)."""
+"""HTTP API of the local application (FastAPI). Listens on 127.0.0.1 only (see ``rno ui``).
+
+The browser application (frontend/) calls these endpoints; the work is done by the same package modules as
+the command line. Groups of endpoints, in the order of the application's steps:
+
+- cases:     open, create, save config and tables, import files and matrices (steps 1-8)
+- checks:    validate a case (every step); previews of the fixed cost (step 4)
+- routes:    road geometry for the maps (step 5)
+- runs:      plan, start, follow (server-sent events), cancel, and download results (steps 8-9)
+"""
 
 from __future__ import annotations
 
@@ -9,6 +18,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pandas as pd
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -30,6 +40,8 @@ from .workspace import Workspace, WorkspaceError, fill_ids, records
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]   # Vite dev server
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 PLACEHOLDER = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Recycling network optimization</title>
 <body style="font-family:system-ui;max-width:40rem;margin:4rem auto;line-height:1.5">
@@ -88,6 +100,16 @@ def create_app(workspace: str | Path) -> FastAPI:
     app.state.workspace = ws
     app.add_middleware(CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
+    @app.middleware("http")
+    async def _same_machine_only(request: Request, call_next):
+        # Requests that change something must come from a page of this machine. A browser sends the Origin header
+        # with every cross-site POST/PUT/DELETE; without this check any web page open in the same browser could post
+        # a file to the import endpoints (form posts need no CORS permission). Tools such as curl send no Origin.
+        origin = request.headers.get("origin")
+        if request.method not in SAFE_METHODS and origin and urlparse(origin).hostname not in LOCAL_HOSTS:
+            return JSONResponse({"detail": f"request from another site refused ({origin})"}, status_code=403)
+        return await call_next(request)
+
     @app.exception_handler(WorkspaceError)
     async def _ws_error(_: Request, exc: WorkspaceError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
@@ -97,6 +119,7 @@ def create_app(workspace: str | Path) -> FastAPI:
         return JSONResponse({"detail": str(exc)}, status_code=422)
 
     # ------------------------------------------------------------------ general
+    # server state, the bundled examples and the column schema of every table
     @app.get("/api/health")
     def health():
         return {"status": "ok", "version": __version__, "workspace": str(ws.root)}
@@ -115,6 +138,8 @@ def create_app(workspace: str | Path) -> FastAPI:
         return {"tables": COLUMNS}
 
     # ------------------------------------------------------------------ cases
+    # A case is a folder of the workspace. Saving a table writes its CSV only after its numbers parse
+    # (Workspace.save_table); imports map the user's columns to the schema first (_mapped).
     @app.get("/api/cases")
     def cases():
         return ws.list_cases()
@@ -159,7 +184,12 @@ def create_app(workspace: str | Path) -> FastAPI:
     def _mapped(table: str, df: pd.DataFrame, mapping: str | None) -> pd.DataFrame:
         """Rename the user's columns to the schema (mapping: JSON {schema column: user column})."""
         if mapping:
-            m = json.loads(mapping)
+            try:
+                m = json.loads(mapping)
+            except ValueError as exc:
+                raise WorkspaceError(f"column mapping: not valid JSON ({exc})", 422) from None
+            if not isinstance(m, dict):
+                raise WorkspaceError("column mapping: expected {schema column: file column}", 422)
             unknown = [v for v in m.values() if v and v not in df.columns]
             if unknown:
                 raise WorkspaceError(f"columns not in the file: {unknown}", 422)
@@ -231,8 +261,10 @@ def create_app(workspace: str | Path) -> FastAPI:
         ws.save_table(name, "sea_paths", sea_paths_from_matrix(m.astype(object).where(m.notna(), None)))
         return {"table": "sea_paths", "rows": records(ws.load(name).sea_paths)}
 
+    # ------------------------------------------------------------------ checks and previews
     @app.get("/api/cases/{name}/validate")
     def validate_case(name: str):
+        """Every check of io.validate on the saved case (the badge and the checks drawer of the application)."""
         rep = validate(ws.load(name))
         return {"ok": rep.ok, "checks": [c.__dict__ for c in rep.checks]}
 
@@ -329,6 +361,8 @@ def create_app(workspace: str | Path) -> FastAPI:
         return _osrm_view(job) if job else {"state": "idle"}
 
     # ------------------------------------------------------------------ runs
+    # A run is one batch (scenarios x p) in a background thread (Workspace.runs); its events are kept in
+    # memory and streamed to the browser; its files are written to <workspace>/runs/<run id>/.
     @app.post("/api/runs/plan")
     def run_plan(req: RunRequest):
         """Solves of a batch and their infeasibility found without the solver (constraints 7 and 9)."""

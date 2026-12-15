@@ -1,3 +1,8 @@
+// Step 6 of 9 (optional): Sea transport.
+// - sea_legs.csv: one-way truck fare of each ship leg and its price year
+// - sea_paths.csv: the legs used by each node-site pair; their fares add up to f_ij, paid on every trip both ways (P4)
+// - ports.csv: names and coordinates of the ports, for the maps only
+// Ship fuel and emissions are not part of the model.
 import { Alert, Button, Card, FileInput, Grid, Group, Modal, NumberInput, Stack, Text, Title } from "@mantine/core";
 import { useMemo, useState } from "react";
 import { api } from "../api";

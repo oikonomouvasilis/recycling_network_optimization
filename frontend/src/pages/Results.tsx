@@ -1,3 +1,9 @@
+// Step 9 of 9: Results of a run (read only).
+// - summary: cost per p of the base case and the minimum, then scenarios x p with the change from the base and the
+//   stability of the solution (sites kept, same layout)
+// - one solution: open sites with fill, assignment of every node, cost terms, independent check, LP bound,
+//   second-best layout, map
+// - downloads: summary (CSV/XLSX) and the tables of each solve
 import { Alert, Anchor, Badge, Button, Card, Grid, Group, Menu, SegmentedControl, Select, Stack, Table, Tabs, Text,
          Title, Tooltip } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useState } from "react";

@@ -1,3 +1,4 @@
+// Entry point: the Mantine theme and the case state around the application.
 import { MantineProvider } from "@mantine/core";
 import "@mantine/core/styles.css";
 import { StrictMode } from "react";

@@ -1,3 +1,9 @@
+// Step 1 of 9: Settings. Single values of the case, stored in config.yaml.
+// - payload Q and maximum payload Q^max -> trips T_j (P2) and litres L_ij (P3)
+// - fuel empty/full g^E, g^L, diesel price C^D, CO2 per litre e^D and CO2 price c_CO2 -> assignment cost (P3, P4)
+// - discount rate r -> CRF of every investment component; default rent rho -> rent of sites without their own (P1)
+// - utilization u -> capacity constraints (5), (7); p -> (4); budget_eur (optional) -> (9); base price year -> prices
+// Each value can get a Sensitivity control, which writes rows of scenarios.csv (see components/Sensitivity.tsx).
 import { Accordion, Anchor, Button, Card, Collapse, Group, NumberInput, Radio, Select, SimpleGrid,
          Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { useState, type ReactNode } from "react";

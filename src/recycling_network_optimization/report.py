@@ -41,6 +41,8 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Reproducibility: every run folder records the SHA256 of its inputs, so a result can be traced to the
+# exact data it was solved with (run_meta.json "inputs_sha256" and "source_files_sha256").
 def input_hashes(case: Case) -> dict:
     """SHA256 of every input. Files of the case folder when unchanged; else the
     canonical CSV of each table (e.g. after a scenario)."""
@@ -59,6 +61,7 @@ def input_hashes(case: Case) -> dict:
 
 
 def source_hashes(folder: Path | None) -> dict:
+    """SHA256 of the files of the case folder as they are on disk."""
     if folder is None:
         return {}
     return {p.name: _sha(p.read_bytes()) for p in sorted(Path(folder).iterdir())
@@ -79,6 +82,7 @@ def _safe(text: str) -> str:
 
 
 def result_dict(result: Result, scenario: str, description: str) -> dict:
+    """Everything known about one solve, as written to solution.json."""
     d = {
         "scenario": scenario, "description": description, "p": result.p, "status": result.status,
         "cause": result.cause, "objective_eur": result.objective, "gap": result.gap,
@@ -97,8 +101,9 @@ def write_run(result: Result, case: Case, out: str | Path, scenario: str = "BASE
               options: SolverOptions | None = None, date: str | None = None) -> Path:
     """Write the folder of one run and return its path."""
     date = date or dt.date.today().isoformat()
-    folder = _unique(Path(out) / f"{date}_{_safe(scenario)}_p{result.p}")
+    folder = _unique(Path(out) / f"{date}_{_safe(scenario)}_p{result.p}")   # never overwrites a folder
     folder.mkdir(parents=True)
+    # solution.json is written for every status; the tables only when there is a solution
     with open(folder / "solution.json", "w", encoding="utf-8") as f:
         json.dump(result_dict(result, scenario, description), f, ensure_ascii=False, indent=1, default=float)
     if result.feasible:
@@ -108,6 +113,7 @@ def write_run(result: Result, case: Case, out: str | Path, scenario: str = "BASE
             .to_csv(folder / "costs.csv", index=False, lineterminator="\n")
     if result.log:
         (folder / "solver.log").write_text(result.log, encoding="utf-8")
+    # run_meta.json: versions, input hashes and solver options, enough to repeat the solve
     meta = {
         "package": "recycling_network_optimization", "version": __version__,
         "highs": highspy.Highs().version(), "python": sys.version.split()[0], "platform": platform.platform(),
@@ -125,6 +131,7 @@ def write_run(result: Result, case: Case, out: str | Path, scenario: str = "BASE
 
 
 def summary_row(result: Result, scenario: str, description: str, folder: Path | None = None) -> dict:
+    """One row of the summary table; the stability columns are filled by add_stability at the end."""
     open_ = "" if result.open_sites is None else " ".join(
         f"{s}:{z}" for s, z in zip(result.open_sites["site_id"], result.open_sites["size_id"]))
     c = result.costs
@@ -176,6 +183,7 @@ def add_stability(summary: pd.DataFrame, base: str = "BASE",
 
 
 def write_summary(rows: list[dict], out: str | Path, date: str | None = None) -> Path:
+    """Summary of a batch as CSV and XLSX (same rows); a new name if one exists already."""
     date = date or dt.date.today().isoformat()
     assigns = {(r["scenario"], r["p"]): r.get("_assign") for r in rows}
     df = add_stability(pd.DataFrame(rows, columns=SUMMARY_COLUMNS), assigns=assigns)

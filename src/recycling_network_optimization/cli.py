@@ -1,4 +1,8 @@
-"""Command line: ``rno validate`` and ``rno run``."""
+"""Command line ``rno``: validate, run, routes and ui.
+
+Each command is one function ``cmd_<name>``; ``build_parser`` lists their options and ``main`` runs the
+chosen one. The work itself is done by the package modules, the same ones the local application uses.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +17,7 @@ from .runner import run_batch
 
 
 def _budget(arg: str | None):
+    """--budget: not given -> the case's budget_eur; 'none'/'null' -> no budget (9); a number -> that limit."""
     if arg is None:
         return "config"
     if arg.lower() in ("none", "null"):
@@ -21,6 +26,7 @@ def _budget(arg: str | None):
 
 
 def cmd_validate(args) -> int:
+    """rno validate: read the case, run every check of io.validate and print the report."""
     case = load_case(args.case)
     rep = validate(case)
     print(rep.to_markdown())
@@ -31,15 +37,19 @@ def cmd_validate(args) -> int:
 
 
 def cmd_run(args) -> int:
+    """rno run: validate, solve every scenario for every p, write the run folders and the summary."""
+    # step 1: read and check the case; nothing is solved when a check fails with an error
     case = load_case(args.case)
     rep = validate(case)
     if not rep.ok:
         print(rep.to_markdown())
         print("\nThe case is not valid; nothing was solved.", file=sys.stderr)
         return 1
+    # step 2: solver options (fixed threads and seed make the runs reproducible)
     opts = SolverOptions(time_limit=args.time_limit, threads=args.threads, seed=args.seed, second_best=args.second_best)
     header = f"{'scenario':<10} {'p':>2}  {'status':<11} {'total EUR/yr':>14} {'investment EUR':>15}  open sites"
 
+    # step 3: one line per solve, printed as the runner reports it
     def show(e: dict) -> None:
         if e["type"] == "start":
             print(header)
@@ -55,12 +65,19 @@ def cmd_run(args) -> int:
                 print(f"{'':<10} {'':>2}  {'2nd best':<11} {r['second_total_eur']:>14,.0f} "
                       f"{'+' + format(r['second_diff_pct'], '.2f') + '%':>15}  {r['second_open_sites']}")
 
+    # step 4: the batch (scenarios x p); each solve writes its folder, the summary is written at the end
     batch = run_batch(case, args.scenarios, args.p, _budget(args.budget), opts, args.out, show)
     print(f"\nSummary: {batch.summary}")
+    # step 5: a solution whose independent check failed is reported with its own exit code
+    failed = [f"{r['scenario']} p={r['p']}" for r in batch.rows if r.get("verified") is False]
+    if failed:
+        print(f"The independent check failed for {', '.join(failed)}: see solution.json.", file=sys.stderr)
+        return 3
     return 0
 
 
 def cmd_ui(args) -> int:
+    """rno ui: start the local server (127.0.0.1 only) and open the application in the browser."""
     import threading
     import webbrowser
 
@@ -79,6 +96,7 @@ def cmd_ui(args) -> int:
 
 
 def cmd_routes(args: argparse.Namespace) -> int:
+    """rno routes: road geometry of every pair from an OSRM server, for the maps only (not used by the model)."""
     from .routes import PUBLIC_SERVER, fetch_routes
 
     def show(done: int, total: int, failed: int) -> None:
@@ -130,6 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point of ``rno``; errors in the case or the options end with code 2 and a one-line message."""
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

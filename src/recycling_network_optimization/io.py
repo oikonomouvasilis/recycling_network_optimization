@@ -175,6 +175,7 @@ def _typed(name: str, df: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_config(path: str | Path) -> dict:
+    """config.yaml with the defaults of the optional keys filled in."""
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     for k, v in CONFIG_OPTIONAL_DEFAULTS.items():
@@ -187,7 +188,9 @@ def load_case(folder: str | Path) -> Case:
     folder = Path(folder)
     if not (folder / "config.yaml").exists():
         raise CaseError(f"{folder}: config.yaml not found")
+    # step 1: config.yaml (case parameters: payload, fuel, prices, discount rate, p, ...)
     cfg = load_config(folder / "config.yaml")
+    # step 2: every table; a missing required table stops here, a missing optional one is None
     tables: dict[str, pd.DataFrame | None] = {}
     for name in REQUIRED_TABLES + OPTIONAL_TABLES:
         fname = cfg["price_index_file"] if name == "price_index" else f"{name}.csv"
@@ -197,7 +200,8 @@ def load_case(folder: str | Path) -> Case:
                 raise CaseError(f"{folder}: required file {fname} not found")
             tables[name] = None
             continue
-        tables[name] = _typed(name, read_table(p))
+        tables[name] = _typed(name, read_table(p))         # numeric columns parsed, the rest kept as text
+    # step 3: road geometry for the maps (never used by the model)
     routes = None
     if (folder / "routes.geojson").exists():
         with open(folder / "routes.geojson", encoding="utf-8") as f:
