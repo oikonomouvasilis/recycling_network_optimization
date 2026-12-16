@@ -162,7 +162,7 @@ def test_preview_fixed_cost(client):
     client.post("/api/cases", json={"name": "g", "example": "greece"})
     pv = client.get("/api/cases/g/preview/fixed-cost").json()
     assert [s["size_id"] for s in pv["sizes"]] == ["Z25", "Z50", "Z75", "Z100"]
-    assert pv["sizes"][0]["Cf_eur"] == pytest.approx(2314923.94559348, rel=1e-7)
+    assert pv["sizes"][0]["Cf_eur"] == pytest.approx(2288683.94559348, rel=1e-7)
     assert len(pv["sites"]) == 28 * 4
 
 

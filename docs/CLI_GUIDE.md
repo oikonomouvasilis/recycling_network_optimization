@@ -74,8 +74,8 @@ Output on screen, one line per solve, and the second-best layout under it when a
 ```
 scenario    p  status        total EUR/yr  investment EUR  open sites
 ---------------------------------------------------------------------
-BASE        2  optimal         19,378,534      37,300,574  S20:Z100 S28:Z100
-BASE        3  optimal         18,487,641      34,368,491  S05:Z75 S07:Z25 S28:Z100
+BASE        2  optimal         19,180,728      37,300,574  S20:Z100 S28:Z100
+BASE        3  optimal         18,292,316      34,368,491  S05:Z75 S07:Z25 S28:Z100
 ```
 
 An infeasible solve is a result, not an error; its cause is printed instead of the sites, for

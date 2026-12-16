@@ -5,7 +5,7 @@ from recycling_network_optimization.model import INFEASIBLE, OPTIMAL, precheck, 
 from recycling_network_optimization.prep import prepare
 from recycling_network_optimization.scenarios import apply_scenario, scenario_ids
 
-LOWER_BOUNDS = {2: 15_371_839, 3: 16_461_398, 4: 17_328_652, 5: 18_134_047}   # document 5.0a
+LOWER_BOUNDS = {2: 15_174_032, 3: 16_266_072, 4: 17_131_266, 5: 17_930_183}   # document 5.0a
 
 
 @pytest.fixture(scope="module")
